@@ -1,16 +1,16 @@
-# Mac Mini report: Fri Nov 27, 2026
+# Mac Mini report: Sat Nov 28, 2026
 
 ✅ Healthy: 4 of 4 passes ran and every step finished.
 
-Covers Nov 26 07:00 to Nov 27 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Nov 27 07:00 to Nov 28 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills |  |
+| Bills | 1 bills selected · 1 ok (saved) · 3 intents saved |
 | Debates |  |
-| Officials' positions | 5 officials selected · 1 extracted · 233 stances saved · 4 blocked |
+| Officials' positions | 4 officials selected · 4 blocked |
 | Candidates' positions |  |
 | Target matching |  |
 | Scoring | 3,240 unchanged |
@@ -34,9 +34,9 @@ None.
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
 | 07:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 13:30 | 1h49m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 13:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 19:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 01:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 01:30 | 3m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Code: Now at e38768a Rescore without filling the database disk (#117)
 
