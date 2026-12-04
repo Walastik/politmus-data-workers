@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-04",
+  "status": "\u2705",
+  "passes": 4,
+  "failed_steps": 0,
+  "item_failures": 2,
+  "totals": {
+    "classifier": {
+      "Bills selected": 56,
+      "OK (saved)": 54,
+      "Incomplete (no TLDR)": 0,
+      "Failed": 2,
+      "No summary": 84,
+      "Unchanged (skipped)": 7614,
+      "Intents saved": 125,
+      "Chunks sent to model": 54,
+      "Rejected (citation)": 0,
+      "Rejected (bill name)": 0
+    },
+    "debate": {
+      "due": 7,
+      "ok": 7,
+      "failed": 0
+    },
+    "positions": {
+      "Officials selected": 5,
+      "Extracted": 1,
+      "Unchanged (skipped)": 0,
+      "No positions found": 0,
+      "Stances saved": 15,
+      "Chunks sent to model": 1,
+      "Rejected (bad quote)": 0,
+      "Rejected (bill name)": 0,
+      "Blocked": 4,
+      "Needs JavaScript": 0,
+      "Thin site": 0,
+      "No website": 0,
+      "Failed": 0
+    },
+    "candidates": {
+      "Officials selected": 3,
+      "Extracted": 2,
+      "Unchanged (skipped)": 0,
+      "No positions found": 0,
+      "Stances saved": 25,
+      "Chunks sent to model": 7,
+      "Rejected (bad quote)": 0,
+      "Rejected (bill name)": 0,
+      "Blocked": 0,
+      "Needs JavaScript": 0,
+      "Thin site": 1,
+      "No website": 0,
+      "Failed": 0
+    },
+    "matching": {
+      "Targets embedded": 0,
+      "Pairs stored": 0,
+      "Pairs reviewed": 0
+    },
+    "scoring": {
+      "Officials with positions": 3249,
+      "Updated": 0,
+      "Unchanged": 3249,
+      "Removed": 0,
+      "Counted matches": 13755,
+      "Matches not counted": 3732
+    }
+  },
+  "backlog": {
+    "Bills due": 35,
+    "Officials due": 1,
+    "Candidates due": 0
+  },
+  "prompts": {
+    "llm_config.py": "1399bd5e56",
+    "positions_llm_config.py": "32970a4b10"
+  }
+}
