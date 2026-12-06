@@ -1,25 +1,25 @@
-# Mac Mini report: Sat Dec 5, 2026
+# Mac Mini report: Sun Dec 6, 2026
 
-✅ Healthy: 4 of 4 passes ran and every step finished.
+⚠️ Degraded: 4 of 4 passes ran, 4 step(s) failed.
 
-Covers Dec 4 07:00 to Dec 5 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 5 07:00 to Dec 6 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills | 60 bills selected · 60 ok (saved) · 136 intents saved |
-| Debates | 10 due · 10 ok |
-| Officials' positions | 4 officials selected · 4 blocked |
+| Bills | 1 bills selected · 1 ok (saved) · 5 intents saved |
+| Debates | 1 due · 1 ok |
+| Officials' positions | 3 officials selected · 3 blocked |
 | Candidates' positions |  |
 | Target matching |  |
-| Scoring | 3,252 unchanged |
+| Scoring | 2,439 unchanged |
 
 ## Backlog
 
 | | Now | Last report | Change |
 |---|---:|---:|---:|
-| Bills due | 0 | 35 | -35 |
+| Bills due | 2 | 0 | +2 |
 | Officials due | 1 | 1 | +0 |
 | Candidates due | 0 | 0 | +0 |
 
@@ -27,16 +27,28 @@ Due means what the next pass would pick up: new, changed, failed and waiting to 
 
 ## Errors
 
-None.
+### Database connection (2)
+
+- Bills: Bill classification run failed: (psycopg2.OperationalError) server closed the connection unexpectedly
+- Officials' positions: Official positions run failed: (psycopg2.OperationalError) server closed the connection unexpectedly
+
+```bash
+Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db); the next pass retries.
+```
+
+### Other errors (2)
+
+- Debates: (Background on this error at: https://sqlalche.me/e/20/e3q8)
+- Scoring: (Background on this error at: https://sqlalche.me/e/20/e3q8)
 
 ## Passes
 
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
-| 07:30 | 58m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 07:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 13:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 19:30 | 59m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 01:30 | 4m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 19:30 | 5m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 01:30 | 2h49m | ✅ | ✅ | ❌ exit 1 | ❌ exit 1 | ❌ exit 1 | ✅ | ✅ | ❌ exit 1 |
 
 Code: Now at e38768a Rescore without filling the database disk (#117)
 
