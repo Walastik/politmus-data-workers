@@ -1,42 +1,47 @@
-# Mac Mini report: Mon Dec 7, 2026
+# Mac Mini report: Tue Dec 8, 2026
 
-✅ Healthy: 4 of 4 passes ran and every step finished.
+⚠️ Degraded: 3 of 4 passes ran, 1 step(s) failed.
 
-Covers Dec 6 07:00 to Dec 7 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 7 07:00 to Dec 8 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills | 2 bills selected · 2 ok (saved) · 6 intents saved |
-| Debates |  |
-| Officials' positions | 4 officials selected · 4 blocked |
+| Bills | 31 bills selected · 31 ok (saved) · 87 intents saved |
+| Debates | 4 due · 4 ok |
+| Officials' positions | 3 officials selected · 3 blocked |
 | Candidates' positions |  |
 | Target matching |  |
-| Scoring | 3,252 unchanged |
+| Scoring | 2,439 unchanged |
 
 ## Backlog
 
-| | Now | Last report | Change |
-|---|---:|---:|---:|
-| Bills due | 0 | 2 | -2 |
-| Officials due | 1 | 1 | +0 |
-| Candidates due | 0 | 0 | +0 |
+Couldn't count what's due (OperationalError: (psycopg2.OperationalError) connection to server at "localhost" (::1), port 5433 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+connection to server at "localhost" (127.0.0.1), port 5433 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
 
-Due means what the next pass would pick up: new, changed, failed and waiting to retry, or older than 30 days.
+(Background on this error at: https://sqlalche.me/e/20/e3q8)).
 
 ## Errors
 
-None.
+### Database connection (1)
+
+- Preflight: Database: OperationalError: (psycopg2.OperationalError) connection to server at "localhost" (::1), port 5433 failed: Connection refused / Is the server running on that host and accepting TCP/IP connections? / connection to server at "localhost" (127.0.0.1), port 5433 failed: Connection refused / Is 
+
+```bash
+Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db); the next pass retries.
+```
 
 ## Passes
 
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
-| 07:30 | 5m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 07:30 | 2m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 13:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 19:30 | 23m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 01:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 19:30 | 1h00m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 01:30 | 2m | ✅ | ❌ exit 1 |  |  |  |  |  |  |
 
 Code: Now at e38768a Rescore without filling the database disk (#117)
 
