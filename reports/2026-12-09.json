@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-09",
+  "status": "\u274c",
+  "passes": 0,
+  "failed_steps": 4,
+  "item_failures": 0,
+  "totals": {},
+  "backlog": {},
+  "prompts": {
+    "llm_config.py": "1399bd5e56",
+    "positions_llm_config.py": "32970a4b10"
+  }
+}
