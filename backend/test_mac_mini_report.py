@@ -16,6 +16,7 @@ from mac_mini_report import (
     Failure,
     build_report,
     fixes,
+    fly_proxy_auth_error,
     kind_of,
     load_events,
     ollama_host,
@@ -108,6 +109,16 @@ class ParseStepLogTests(unittest.TestCase):
             1,
         )
         self.assertEqual([kind_of(f).key for f in pre.failures], ["model_missing", "database"])
+
+    def test_fly_proxy_sign_in_error_is_its_own_kind(self):
+        pre = parse_step_log(
+            "preflight",
+            "PROBLEM: Database: OperationalError: connection to server at \"localhost\" (::1), port 5433 failed: Connection refused\n"
+            "PROBLEM: Fly proxy: your flyctl session has expired. Run `fly auth login` to log in again\n",
+            1,
+        )
+        self.assertEqual([kind_of(f).key for f in pre.failures], ["database", "fly_auth"])
+        self.assertIn("FLY_DB_PROXY_TOKEN", fixes(kind_of(pre.failures[1]), pre.failures[1:])[0])
 
     def test_code_update_notes(self):
         parsed = parse_step_log("update", "Skipped git pull: uncommitted changes.\n", 0)
@@ -248,6 +259,32 @@ class FilesTests(unittest.TestCase):
         latest = subprocess.run(["git", "--git-dir", str(remote), "show", "mac-mini-reports:latest.md"],
                                 capture_output=True, text=True, check=True).stdout
         self.assertEqual(latest, "day two\n")
+
+
+class FlyProxyLogTests(unittest.TestCase):
+    def check(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "fly-proxy.log"
+            log.write_text(text)
+            return fly_proxy_auth_error(log)
+
+    def test_latest_sign_in_error(self):
+        text = (
+            "2026-12-08 01:00:00 proxy to politmus-db-2 on port 5433, signed in with fly auth login\n"
+            "Error: your flyctl session has expired. Run `fly auth login` to log in again\n"
+        )
+        self.assertEqual(self.check(text), "your flyctl session has expired. Run `fly auth login` to log in again")
+
+    def test_error_before_the_proxy_started_again_is_ignored(self):
+        text = (
+            "Error: your flyctl session has expired. Run `fly auth login` to log in again\n"
+            "2026-12-09 23:10:00 proxy to politmus-db-2 on port 5433, signed in with FLY_DB_PROXY_TOKEN\n"
+            "Proxying localhost:5433 to remote [politmus-db-2.internal]:5432\n"
+        )
+        self.assertIsNone(self.check(text))
+
+    def test_no_log(self):
+        self.assertIsNone(fly_proxy_auth_error(Path("/nonexistent/fly-proxy.log")))
 
 
 class OllamaHostTests(unittest.TestCase):

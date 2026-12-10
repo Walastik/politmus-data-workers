@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Installs the Mac Mini's LaunchAgents: the LLM worker pass every 6 hours, the
 # 07:00 health report and, when .env's DATABASE_URL points at localhost, a
-# `flyctl proxy` to the Fly database that stays open. Re-run after pulling
-# changes to scripts/launchd/.
+# `flyctl proxy` to the Fly database that stays open (scripts/fly_db_proxy.sh;
+# set FLY_DB_PROXY_TOKEN in .env so it doesn't depend on a `fly auth login`
+# that expires). Re-run after pulling changes to scripts/launchd/.
 #
 #   ./scripts/install_mac_mini_jobs.sh              install or reinstall
 #   ./scripts/install_mac_mini_jobs.sh --uninstall  remove all three jobs
@@ -33,8 +34,12 @@ db_port=5432
 case "$db_hostport" in *:*) db_port=${db_hostport##*:} ;; esac
 if [ "$db_host" = localhost ] || [ "$db_host" = 127.0.0.1 ]; then
     if ! PATH="$HOME/.fly/bin:$PATH" command -v flyctl >/dev/null; then
-        echo "flyctl not found; install it and run 'flyctl auth login' first." >&2
+        echo "flyctl not found; install it first." >&2
         exit 1
+    fi
+    if ! grep -qE '^FLY_DB_PROXY_TOKEN=.' "$REPO_ROOT/.env" 2>/dev/null; then
+        echo "Note: FLY_DB_PROXY_TOKEN isn't set in .env, so the proxy uses your 'fly auth login', which expires."
+        echo "      fly tokens create deploy -a politmus-db-2 -n mac-mini-db-proxy -x 8760h   # put it in .env"
     fi
     if (exec 3<>"/dev/tcp/127.0.0.1/$db_port") 2>/dev/null; then
         echo "Something is already listening on port $db_port. Stop the flyctl proxy you started by hand, then run this again." >&2
