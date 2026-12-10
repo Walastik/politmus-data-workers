@@ -6,8 +6,8 @@ name: Election Results
 # single commit that each run replaces, so the repo doesn't grow a commit
 # every few minutes. The page reads it from raw.githubusercontent.com.
 #
-# Since the counting slowed down, the schedule refreshes once every 3 hours
-# until the states certify. For an election night, start a manual run with
+# The states have certified the 2026 results, so there's no schedule any more;
+# the last snapshot stays published. For an election night, start a manual run with
 # `loop` checked: GitHub's scheduler runs this repo's schedules hours late (on
 # Election Night 2026 a */5 schedule never fired), so that run refreshes every
 # REFRESH_SECONDS for about LOOP_MINUTES, then starts the next looping run
@@ -18,8 +18,6 @@ name: Election Results
 # A manual run with `states` refreshes those states once and doesn't loop.
 
 on:
-  schedule:
-    - cron: '17 */3 * * *'
   workflow_dispatch:
     inputs:
       states:

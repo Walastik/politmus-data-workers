@@ -180,7 +180,7 @@ def fixes(kind: Kind, failures: list[Failure]) -> list[str]:
         models = sorted({m for f in failures for m in MODEL_RE.findall(f.message)})
         return [f"ollama pull {m}" for m in models] or ["ollama list   # then ollama pull the missing tag"]
     advice = {
-        "database": "Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db); the next pass retries.",
+        "database": "Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db-2); the next pass retries.",
         "ollama_down": "open -a Ollama   # or: brew services restart ollama; check with curl -s localhost:11434/api/version",
         "lock": "A manual or lab run held that worker's lock, so the step skipped this pass. Nothing to fix unless it repeats.",
         "matching": "cd backend && venv/bin/python match_targets.py && cd .. && ./scripts/run_scoring.sh",

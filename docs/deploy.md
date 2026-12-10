@@ -11,7 +11,7 @@ Three Fly apps in `ord` (Chicago):
 |---|---|---|
 | `politmus-web` | nginx serving the Expo app's static web export (politmus.com) and proxying `/api/` to the API | `apps/app/fly.toml`, `apps/app/Dockerfile`, `apps/app/nginx.conf` |
 | `politmus-api` | FastAPI | `backend/fly.toml` |
-| `politmus-db` | Postgres | created by `scripts/fly-setup.sh` |
+| `politmus-db-2` | Postgres (unmanaged Fly Postgres, one machine, 1 GB volume) | created by `scripts/fly-setup.sh`; see "Database outage" below |
 
 The API has no public address. Everything reaches it through the website at
 `https://politmus.com/api/...`: the site itself (same origin), the iOS and
@@ -92,12 +92,45 @@ Secrets (`CONGRESS_GOV_API_KEY`, `OPENSTATES_API_KEY`, `GOOGLE_CIVIC_API_KEY`,
 `politmus-api`; scheduled ingest runs from GitHub Actions over `fly ssh` (see
 the root README).
 
+## Database outage: restore from a snapshot
+
+The database is one machine with one volume, so when Fly's host for it goes
+down nothing fails over. That happened on 2026-12-08: Fly took the host for
+`politmus-db` down for emergency maintenance, and every job, the Mac mini
+and the site's `/api` failed with `server closed the connection
+unexpectedly` or `Connection refused`. We restored the 2026-12-07 snapshot
+into a new app, `politmus-db-2`.
+
+Fly keeps a daily snapshot for 5 days, and none are taken while the host is
+down, so restore before the newest one expires.
+
+1. `fly volumes list -a <db app>` shows `hosts could not be reached`; the
+   Fly dashboard lists the incident.
+2. `fly volumes snapshots list <volume id>` and pick the newest.
+3. Restore into a new app:
+   ```bash
+   fly postgres create --name <new app> --region ord \
+     --initial-cluster-size 1 --vm-size shared-cpu-1x --vm-memory 1024 \
+     --volume-size 1 --snapshot-id <snapshot id>
+   ```
+   The users and passwords come back with the data, so `politmus_api`'s
+   password doesn't change.
+4. Point the API at it: change only the host in `politmus-api`'s
+   `DATABASE_URL` (`<new app>.flycast`) and set it with
+   `fly secrets import -a politmus-api`. The ingest jobs run inside the API
+   machine, so this covers them too.
+5. Change the app name in `.github/workflows/senate-votes-ingest.yml`,
+   `scripts/launchd/com.politmus.fly-db-proxy.plist` (then run
+   `./scripts/install_mac_mini_jobs.sh` on the Mac mini),
+   `backend/mac_mini_report.py` and `scripts/fly-setup.sh`.
+6. Once the new database looks right, `fly apps destroy <old app>`.
+
 ## Election results (`/results`)
 
 The results page doesn't use the API. The **Election Results** workflow
 (`.github/workflows/election-results.yml`) runs `backend/election_results.py`
-on GitHub's runners every 3 hours until the states certify (every 5 minutes
-on an election night, see below). The script reads each state's
+on GitHub's runners when started by hand (every 5 minutes on an election
+night, see below). The script reads each state's
 unofficial counts from its election office's site and force-pushes the
 snapshot as the only commit on the `election-results-data` branch. The page
 loads it from
@@ -114,11 +147,11 @@ loads it from
   and credits civicAPI in the footer, which its terms require. Its counts can
   trail the states by hours and it doesn't name its sources; its race calls
   are ignored. `--no-civicapi` skips the fallback.
-- **After election week:** the schedule (`17 */3 * * *`) refreshes once
-  every 3 hours, which is enough while the last counts and certifications
-  come in. GitHub may start it late; that's fine at this pace. Once every
-  state has certified, disable the workflow; the last snapshot stays
-  published.
+- **After election week:** a schedule of `17 */3 * * *` (every 3 hours) is
+  enough while the last counts and certifications come in. GitHub may start
+  it late; that's fine at this pace. The 2026 schedule was removed on
+  2026-12-09 after the states certified; the last snapshot stays published.
+  Add the schedule back for the next election.
 - **Election night (the loop):** GitHub's scheduler runs this repo's
   schedules hours late (on Election Night 2026 a `*/5` schedule never fired),
   so don't rely on it. Start a run from the Actions tab (**Election Results**,
