@@ -120,8 +120,8 @@ down, so restore before the newest one expires.
    `fly secrets import -a politmus-api`. The ingest jobs run inside the API
    machine, so this covers them too.
 5. Change the app name in `.github/workflows/senate-votes-ingest.yml`,
-   `scripts/launchd/com.politmus.fly-db-proxy.plist` (then run
-   `./scripts/install_mac_mini_jobs.sh` on the Mac mini),
+   `scripts/fly_db_proxy.sh` (on the Mac mini, `git pull` and `launchctl kickstart -k gui/$(id -u)/com.politmus.fly-db-proxy`;
+   make a new `FLY_DB_PROXY_TOKEN` for the new app, see the README),
    `backend/mac_mini_report.py` and `scripts/fly-setup.sh`.
 6. Once the new database looks right, `fly apps destroy <old app>`.
 
