@@ -47,7 +47,7 @@ jobs:
           # the Fly tunnel can't be opened (flyctl exits early in that case).
           PROXY_PID=
           for attempt in 1 2 3 4; do
-            flyctl proxy 5432 -a politmus-db &
+            flyctl proxy 5432 -a politmus-db-2 &
             PROXY_PID=$!
             for _ in $(seq 1 30); do
               kill -0 "$PROXY_PID" 2>/dev/null || break

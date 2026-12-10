@@ -387,7 +387,7 @@ ls ~/Library/Logs/politmus/steps/           # each step's full output
 **Setup on the Mac Mini** (once):
 
 1. Repo on `main` with its own Python environment at `backend/venv` (the pass looks for it there): `python3.12 -m venv backend/venv`, `source backend/venv/bin/activate`, then `pip install -r backend/requirements.txt -r backend/requirements-worker.txt`. Copy the prompt files into `backend/scripts/`, and add `.env` with `DATABASE_URL`.
-2. Database access. If `DATABASE_URL` goes through `localhost` (a `flyctl proxy`), install `flyctl` and run `flyctl auth login`. The installer then adds a job that keeps `flyctl proxy <port>:5432 -a politmus-db` open and restarts it if it exits, so stop any proxy you started by hand first. The pass also restarts it when its checks can't reach the database.
+2. Database access. If `DATABASE_URL` goes through `localhost` (a `flyctl proxy`), install `flyctl` and run `flyctl auth login`. The installer then adds a job that keeps `flyctl proxy <port>:5432 -a politmus-db-2` open and restarts it if it exits, so stop any proxy you started by hand first. The pass also restarts it when its checks can't reach the database.
 3. Ollama running at login with `OLLAMA_NUM_PARALLEL` set, and the models pulled (`./scripts/mac_mini_report.sh preflight` lists any that are missing). Set `CYCLE_CONCURRENCY` in `.env` to the same number (default 2).
 4. System sleep off: `sudo pmset -a sleep 0` (the display can still sleep). launchd doesn't run jobs while the Mac sleeps; a missed time runs once at wake.
 5. Git can push without a prompt: `gh auth login` then `gh auth setup-git`, or a fine-grained token limited to this repo's contents in the keychain.
@@ -441,7 +441,7 @@ Campaign finance for current members of Congress from the [OpenFEC API](https://
 - a member not on this cycle's ballot is due weekly;
 - `--official-id` syncs that official regardless.
 
-`--max-requests` caps a run's OpenFEC calls and `--max-minutes` its time; either way the run stops starting new officials and the next run continues. The **FEC Finance Detail** workflow runs `totals --all` and `pacs --all` every 3 hours with 800 requests between them, so a first load of everyone takes about two days of runs and later runs mostly finish in minutes.
+`--max-requests` caps a run's OpenFEC calls and `--max-minutes` its time; either way the run stops starting new officials and the next run continues. The **FEC Finance Detail** workflow runs `totals --all` and `pacs --all` once a day with 800 requests between them. Later runs mostly finish in minutes; for a first load of everyone (about 16 runs) or during a campaign, set its schedule back to every 3 hours.
 
 ```bash
 python fec_client.py crosswalk
@@ -481,7 +481,7 @@ python ballot_wikipedia.py --save-db --until-election   # what the daily job run
 
 ## Deploy to Fly.io
 
-Production is three Fly apps in `ord` (Chicago): `politmus-db` (Postgres), `politmus-api` (FastAPI), and `politmus-web` (nginx serving the Expo app's static web export, `apps/app/Dockerfile`). The API has no public address: nginx proxies `/api/` to it over Flycast, so the site and the mobile apps call `https://politmus.com/api/...`. **[docs/deploy.md](docs/deploy.md)** has the full deploy notes: checks before and after, rollback, Clerk and Google OAuth settings, and what the mobile apps still need.
+Production is three Fly apps in `ord` (Chicago): `politmus-db-2` (Postgres), `politmus-api` (FastAPI), and `politmus-web` (nginx serving the Expo app's static web export, `apps/app/Dockerfile`). The API has no public address: nginx proxies `/api/` to it over Flycast, so the site and the mobile apps call `https://politmus.com/api/...`. **[docs/deploy.md](docs/deploy.md)** has the full deploy notes: checks before and after, rollback, Clerk and Google OAuth settings, and what the mobile apps still need.
 
 ### First-time setup
 

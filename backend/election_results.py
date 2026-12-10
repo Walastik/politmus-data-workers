@@ -17,7 +17,7 @@ Sources (all official state election offices):
 - Minnesota Secretary of State and Florida Division of Elections media files
 - Louisiana Secretary of State results data; Alaska Division of Elections precinct file
 
-The Election Results GitHub Action runs this every few minutes and publishes
+The Election Results GitHub Action runs this when started and publishes
 the snapshot to the election-results-data branch (see docs/deploy.md).
 
 States without a reader fall back to civicAPI (https://civicapi.org), an

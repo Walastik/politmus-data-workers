@@ -8,7 +8,7 @@ cd "$ROOT"
 
 API_APP="${API_APP:-politmus-api}"
 WEB_APP="${WEB_APP:-politmus-web}"
-DB_APP="${DB_APP:-politmus-db}"
+DB_APP="${DB_APP:-politmus-db-2}"
 REGION="${REGION:-ord}"
 
 if ! fly auth whoami >/dev/null 2>&1; then

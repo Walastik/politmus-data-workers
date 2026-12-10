@@ -2,11 +2,12 @@ name: FEC Finance Detail
 
 on:
   schedule:
-    # Every 3 hours at :15. Each run syncs only what is due (new filings,
-    # stale outside spending, members not running once a week) and stops at
-    # its request budget; the next run continues. A first load of everyone
-    # takes about two days of runs, after which most runs finish in minutes.
-    - cron: '15 */3 * * *'
+    # Daily at 06:15 UTC, outside campaign season. Each run syncs only what
+    # is due (new filings, stale outside spending, members not running once a
+    # week) and stops at its request budget; the next run continues. During a
+    # campaign, or for a first load of everyone (about 16 runs), go back to
+    # every 3 hours: '15 */3 * * *'.
+    - cron: '15 6 * * *'
   workflow_dispatch:
 
 # Shared with FEC Ingestion: one job at a time on the FEC key's 1,000

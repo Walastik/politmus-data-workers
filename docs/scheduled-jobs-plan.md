@@ -9,6 +9,7 @@ Updated 2026-11-05 against `main` at `6d2abdb`. Replaces the 2026-10-30 "private
     - The report runs at 07:00, before the 07:30 pass.
     - A worker exits 1 when any item fails, so the report treats a step that printed its summary as finished with failed items, not as failed.
 - **Next:** run it on the Mini for a week or two, then step 3.
+- **2026-12-09:** Fly's host for `politmus-db` went down on Dec 8 (emergency maintenance), which broke every job and the Mini's passes. The database was restored from the Dec 7 snapshot into `politmus-db-2` (runbook in `docs/deploy.md`). The Election Results schedule is removed (states certified) and FEC Finance Detail runs daily instead of every 3 hours.
 
 ## Why
 - **The Mac Mini (`dexter-mini`) sits idle.**
