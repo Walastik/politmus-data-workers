@@ -1,16 +1,16 @@
-# Mac Mini report: Sun Dec 13, 2026
+# Mac Mini report: Mon Dec 14, 2026
 
 ✅ Healthy: 4 of 4 passes ran and every step finished.
 
-Covers Dec 12 07:00 to Dec 13 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 13 07:00 to Dec 14 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills | 65 bills selected · 65 ok (saved) · 149 intents saved |
-| Debates | 7 due · 7 ok |
-| Officials' positions | 4 officials selected · 4 blocked |
+| Bills |  |
+| Debates |  |
+| Officials' positions | 5 officials selected · 4 blocked |
 | Candidates' positions |  |
 | Target matching |  |
 | Scoring | 3,252 unchanged |
@@ -19,7 +19,7 @@ Covers Dec 12 07:00 to Dec 13 07:00 (CST). Written by dexter-mini at 07:00.
 
 | | Now | Last report | Change |
 |---|---:|---:|---:|
-| Bills due | 0 | 55 | -55 |
+| Bills due | 0 | 0 | +0 |
 | Officials due | 1 | 1 | +0 |
 | Candidates due | 0 | 0 | +0 |
 
@@ -33,10 +33,10 @@ None.
 
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
-| 07:30 | 1h12m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 13:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 07:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 13:30 | 3m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 19:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 01:30 | 37m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 01:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Code: Now at b5d28d6 Point jobs at the restored database; fewer scheduled runs (#118)
 
