@@ -1,8 +1,8 @@
-# Mac Mini report: Mon Dec 14, 2026
+# Mac Mini report: Tue Dec 15, 2026
 
 ✅ Healthy: 4 of 4 passes ran and every step finished.
 
-Covers Dec 13 07:00 to Dec 14 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 14 07:00 to Dec 15 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
@@ -10,7 +10,7 @@ Covers Dec 13 07:00 to Dec 14 07:00 (CST). Written by dexter-mini at 07:00.
 |---|---|
 | Bills |  |
 | Debates |  |
-| Officials' positions | 5 officials selected · 4 blocked |
+| Officials' positions | 4 officials selected · 4 blocked |
 | Candidates' positions |  |
 | Target matching |  |
 | Scoring | 3,252 unchanged |
@@ -34,7 +34,7 @@ None.
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
 | 07:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 13:30 | 3m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 13:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 19:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 01:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
@@ -42,7 +42,7 @@ Code: Now at b5d28d6 Point jobs at the restored database; fewer scheduled runs (
 
 ## Machine
 
-- Disk free: 813 GB
+- Disk free: 812 GB
 - Ollama 0.33.3, loaded now: none
 - Code: b5d28d6 Point jobs at the restored database; fewer scheduled runs (#118) (2026-12-09)
 - Prompts: llm_config.py 1399bd5e56, positions_llm_config.py 32970a4b10
