@@ -1,40 +1,35 @@
-# Mac Mini report: Mon Dec 21, 2026
+# Mac Mini report: Tue Dec 22, 2026
 
-⚠️ Degraded: 2 of 4 passes ran, 0 step(s) failed. 6 item(s) failed and will retry on their own.
+⚠️ Degraded: 3 of 4 passes ran, 1 step(s) failed.
 
-Covers Dec 20 07:00 to Dec 21 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 21 07:00 to Dec 22 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills | 9 bills selected · 9 ok (saved) · 8 intents saved |
-| Debates | 20 due · 20 ok |
-| Officials' positions | 50 officials selected · 29 extracted · 5 no positions found · 753 stances saved · 1 blocked · 6 failed |
+| Bills | 1 bills selected · 1 ok (saved) · 2 intents saved |
+| Debates |  |
+| Officials' positions | 50 officials selected · 40 extracted · 4 no positions found · 1,422 stances saved · 1 blocked |
 | Candidates' positions |  |
 | Target matching |  |
-| Scoring | 2 updated · 1,621 unchanged |
+| Scoring | 11 updated · 2,432 unchanged |
 
 ## Backlog
 
 | | Now | Last report | Change |
 |---|---:|---:|---:|
-| Bills due | 0 | 1 | -1 |
-| Officials due | 74 | 25 | +49 |
+| Bills due | 20 | 0 | +20 |
+| Officials due | 105 | 74 | +31 |
 | Candidates due | 0 | 0 | +0 |
 
 Due means what the next pass would pick up: new, changed, failed and waiting to retry, or older than 30 days.
 
 ## Errors
 
-### Database connection (6)
+### Database connection (1)
 
-- Officials' positions S001221: OperationalError: (psycopg2.OperationalError) server closed the connection unexpectedly
-- Officials' positions S001223: OperationalError: (psycopg2.OperationalError) server closed the connection unexpectedly
-- Officials' positions S001224: OperationalError: (psycopg2.OperationalError) server closed the connection unexpectedly
-- Officials' positions T000478: OperationalError: (psycopg2.OperationalError) server closed the connection unexpectedly
-- Officials' positions T000481: OperationalError: (psycopg2.OperationalError) server closed the connection unexpectedly
-- Officials' positions T000482: OperationalError: (psycopg2.OperationalError) server closed the connection unexpectedly
+- Officials' positions: Official positions run failed: (psycopg2.OperationalError) server closed the connection unexpectedly
 
 ```bash
 Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db-2); the next pass retries.
@@ -44,8 +39,9 @@ Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db-2);
 
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
-| 07:30 | 6h24m | ✅ | ✅ | ✅ | ✅ | ✅ some items failed | ✅ | ✅ | ✅ |
-| 19:30 | 7h40m | ✅ | ✅ | ✅ | ✅ | ✅ some items failed | ✅ | ✅ | ✅ |
+| 07:30 | 6h30m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 19:30 | 5h53m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 01:30 | 1h47m | ✅ | ✅ | ✅ | ✅ | ❌ exit 1 | ✅ | ✅ | ✅ |
 
 Code: Now at b5d28d6 Point jobs at the restored database; fewer scheduled runs (#118)
 
