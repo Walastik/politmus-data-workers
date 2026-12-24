@@ -30,7 +30,7 @@
 
 <!-- Check what applies and add details. Leave the section empty if nothing here changes. -->
 
-- [ ] Schema change: added to `ensure_schema()` in `backend/init_db.py` and safe to re-run (Fly's release step runs it on every deploy)
+- [ ] Schema change: added to `ensure_schema()` in `backend/init_db.py` and safe to re-run (it runs once per version of `init_db.py` and `models.py`)
 - [ ] Needs a data backfill or one-off command after deploy:
 - [ ] New or changed env vars / secrets (`.env.example`, `fly secrets set`, or GitHub Actions secrets):
 - [ ] Needs a deploy beyond the usual `fly deploy` for `backend/` and the website (`apps/app/fly.toml`), or a change on the Mac Mini (new requirements, cron, Ollama model):

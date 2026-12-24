@@ -76,7 +76,7 @@ Run these from `backend/` with the venv active (`cd backend`).
 
 ### `init_db.py`
 
-Creates the Postgres tables used by the rest of the pipeline. Safe to re-run for additive column changes. The roll-call migration is an exception: if `votes` still has a `bill_id` column, that table is dropped so member positions can hang off `roll_calls` instead. Re-run the bills and senate-votes ingest after that one-time reset.
+Creates the Postgres tables used by the rest of the pipeline. Safe to re-run for additive column changes. Every job and the API call the same `ensure_schema()` at startup. It records each applied version in `schema_versions` (a hash of `init_db.py` and `models.py`) and does nothing when the current one is already there, because `ALTER TABLE` locks out every other job and page query even when the column exists. When there is something to apply, it waits at most 5 seconds for a lock and retries. `--force` re-applies the schema anyway, for example after editing the database by hand. The roll-call migration is an exception: if `votes` still has a `bill_id` column, that table is dropped so member positions can hang off `roll_calls` instead. Re-run the bills and senate-votes ingest after that one-time reset.
 
 ```bash
 python init_db.py
@@ -136,7 +136,7 @@ python congress_client.py senate-votes --incremental
 python congress_client.py senate-votes --congress 119 --session 1
 ```
 
-**Enrich existing bills** — fills missing policy area, CRS summary, introduced date, and latest recorded-vote date:
+**Enrich existing bills** — fills missing policy area, CRS summary, introduced date, and latest recorded-vote date. Never-checked bills go first. A bill that still lacks something (most have no CRS summary yet) is looked up again after 3 days, tracked in `bills.enrichment_checked_at`. A run stops after 90 minutes and the next one continues; `--max-minutes 0` removes the limit:
 
 ```bash
 python congress_client.py enrich
