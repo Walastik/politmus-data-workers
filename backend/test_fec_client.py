@@ -601,6 +601,106 @@ class FinanceSyncTests(unittest.TestCase):
         session.close()
         self.assertEqual((gift.committee_id, gift.two_year_period), ("C00411330", 2024))
 
+    def _sync_shared_pacs(self, coverage, committees, gifts):
+        """Sync PACs for a 2026 election held under one or more FEC IDs.
+
+        coverage: {fec_id: (start, end)}; committees: {fec_id: [committee_id]};
+        gifts: {(committee_id, period): rows}. Returns the stats and what was fetched.
+        """
+        from models import Official, OfficialFinanceTotal
+
+        fetched = []
+
+        def fec_get(path, params=None):
+            if path.endswith("/committees/"):
+                return {"results": [
+                    {"committee_id": c, "designation": "P", "cycles": [2024, 2026]}
+                    for c in committees[path.split("/")[2]]
+                ]}
+            key = (params["committee_id"], params["two_year_transaction_period"])
+            fetched.append(key)
+            return {"results": gifts.get(key, []), "pagination": {}}
+
+        session = self.SessionLocal()
+        try:
+            for fec_id, (start, end) in coverage.items():
+                session.merge(
+                    OfficialFinanceTotal(
+                        official_id=self.OFFICIAL_ID, fec_candidate_id=fec_id, election_year=2026,
+                        coverage_start_date=start, coverage_end_date=end, receipts=1000,
+                        fetched_at=datetime(2026, 10, 1),
+                    )
+                )
+            session.commit()
+            official = session.get(Official, self.OFFICIAL_ID)
+            with patch.object(fec_client, "fec_get", side_effect=fec_get):
+                stats = fec_client.sync_official_pacs(
+                    session, official, today=date(2026, 10, 19), fec_ids=sorted(coverage)
+                )
+            session.commit()
+            return stats, fetched
+        finally:
+            session.close()
+
+    def test_pac_sync_fetches_a_committee_shared_by_two_fec_ids_once(self):
+        from models import PacContribution, PacContributionSync
+
+        start = date(2025, 1, 1)
+        rows = [pac_row("ZZ1", 100, "2026-09-15"), pac_row("ZZ2", 200, "2026-09-16")]
+        # The ID with the latest coverage gets the gifts and sets the sync date.
+        for ends, owner in (
+            ((date(2026, 9, 30), date(2026, 6, 30)), "S4VT00033"),
+            ((date(2026, 9, 30), None), "S4VT00033"),
+            ((None, date(2026, 9, 30)), "S6VT00099"),
+            ((date(2026, 9, 30), date(2026, 9, 30)), "S6VT00099"),
+        ):
+            with self.subTest(ends=ends):
+                self._cleanup()
+                self.setUp()
+                args = (
+                    {"S4VT00033": (start, ends[0]), "S6VT00099": (start, ends[1])},
+                    {"S4VT00033": ["C_SHARED"], "S6VT00099": ["C_SHARED"]},
+                    {("C_SHARED", 2026): rows},
+                )
+                stats, fetched = self._sync_shared_pacs(*args)
+                self.assertEqual(stats, {"periods": 1, "skipped": 0, "gifts": 2})
+                self.assertEqual(fetched, [("C_SHARED", 2026)])
+
+                session = self.SessionLocal()
+                gifts = session.query(PacContribution).filter_by(official_id=self.OFFICIAL_ID).all()
+                sync = session.get(PacContributionSync, (self.OFFICIAL_ID, "C_SHARED", 2026))
+                session.close()
+                self.assertEqual({g.sub_id: g.fec_candidate_id for g in gifts}, {"ZZ1": owner, "ZZ2": owner})
+                self.assertEqual(sync.coverage_end_date, date(2026, 9, 30))
+
+                # The other ID's older coverage date doesn't make it due again.
+                stats, fetched = self._sync_shared_pacs(*args)
+                self.assertEqual(stats, {"periods": 0, "skipped": 1, "gifts": 0})
+                self.assertEqual(fetched, [])
+
+    def test_pac_sync_moves_gift_repeated_within_one_run(self):
+        from models import PacContribution
+
+        rows = [pac_row("ZZ1", 100, "2026-09-15")]
+        end = date(2026, 9, 30)
+        for name, start, committees, gifts, expected in (
+            ("two committees", date(2025, 1, 1), ["C_A", "C_B"],
+             {("C_A", 2026): rows, ("C_B", 2026): rows}, ("C_B", 2026)),
+            ("two periods", date(2023, 1, 1), ["C_A"],
+             {("C_A", 2024): rows, ("C_A", 2026): rows}, ("C_A", 2026)),
+        ):
+            with self.subTest(name):
+                self._cleanup()
+                self.setUp()
+                stats, _ = self._sync_shared_pacs(
+                    {"S4VT00033": (start, end)}, {"S4VT00033": committees}, gifts
+                )
+                self.assertEqual(stats["periods"], 2)
+                session = self.SessionLocal()
+                stored = session.query(PacContribution).filter_by(official_id=self.OFFICIAL_ID).all()
+                session.close()
+                self.assertEqual([(g.committee_id, g.two_year_period) for g in stored], [expected])
+
     def test_pac_endpoints(self):
         self._sync()
         self._sync_pacs()
