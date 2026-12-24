@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-24",
+  "status": "\u26a0\ufe0f",
+  "passes": 4,
+  "failed_steps": 3,
+  "item_failures": 0,
+  "totals": {
+    "positions": {
+      "Officials selected": 100,
+      "Extracted": 67,
+      "Unchanged (skipped)": 32,
+      "No positions found": 14,
+      "Stances saved": 1814,
+      "Chunks sent to model": 702,
+      "Rejected (bad quote)": 340,
+      "Rejected (bill name)": 25,
+      "Blocked": 0,
+      "Needs JavaScript": 0,
+      "Thin site": 0,
+      "No website": 0,
+      "Failed": 1
+    },
+    "candidates": {
+      "Officials selected": 0,
+      "Extracted": 0,
+      "Unchanged (skipped)": 0,
+      "No positions found": 0,
+      "Stances saved": 0,
+      "Chunks sent to model": 0,
+      "Rejected (bad quote)": 0,
+      "Rejected (bill name)": 0,
+      "Blocked": 0,
+      "Needs JavaScript": 0,
+      "Thin site": 0,
+      "No website": 0,
+      "Failed": 0
+    },
+    "matching": {
+      "Targets embedded": 0,
+      "Pairs stored": 0,
+      "Pairs reviewed": 0
+    },
+    "scoring": {
+      "Officials with positions": 4090,
+      "Updated": 4,
+      "Unchanged": 4086,
+      "Removed": 0,
+      "Counted matches": 19033,
+      "Matches not counted": 5727
+    },
+    "classifier": {
+      "Bills selected": 78,
+      "OK (saved)": 78,
+      "Incomplete (no TLDR)": 0,
+      "Failed": 0,
+      "No summary": 70,
+      "Unchanged (skipped)": 7838,
+      "Intents saved": 130,
+      "Chunks sent to model": 78,
+      "Rejected (citation)": 0,
+      "Rejected (bill name)": 0
+    },
+    "debate": {
+      "due": 17,
+      "ok": 17,
+      "failed": 0
+    }
+  },
+  "backlog": {
+    "Bills due": 0,
+    "Officials due": 97,
+    "Candidates due": 0
+  },
+  "prompts": {
+    "llm_config.py": "1399bd5e56",
+    "positions_llm_config.py": "32970a4b10"
+  }
+}
