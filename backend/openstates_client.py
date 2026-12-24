@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from api.filters import STATE_ABBR_BY_NAME, STATE_NAME_BY_ABBR, normalize_state
 from database import SessionLocal
 from init_db import ensure_schema
+from key_redaction import safe_request_error, strip_key_params
 from models import Official, StateSyncLog
 from services.feed_events import record_official_departed, record_official_seated
 from status_mapper import (
@@ -80,6 +81,7 @@ def request_with_backoff(url, headers=None, params=None):
     after each retry. Exhausting MAX_RETRIES still raises so a single-state
     failure can be recorded without aborting the rest of a batch.
     """
+    url = strip_key_params(url)
     delay = INITIAL_BACKOFF_SECONDS
     last_error = None
 
@@ -90,8 +92,8 @@ def request_with_backoff(url, headers=None, params=None):
                 url, headers=headers, params=params, timeout=30
             )
         except requests.RequestException as exc:
-            last_error = exc
-            print(f"  Request error ({exc}); retrying in {delay:.1f}s...")
+            last_error = safe_request_error(exc)
+            print(f"  Request error ({last_error}); retrying in {delay:.1f}s...")
             time.sleep(delay)
             delay *= 2
             continue
@@ -109,7 +111,10 @@ def request_with_backoff(url, headers=None, params=None):
             )
             continue
 
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            raise safe_request_error(exc) from None
         return response
 
     if last_error:
@@ -122,12 +127,9 @@ def openstates_get(path, params=None):
     _require_api_key()
     url = path if path.startswith("http") else BASE_URL + path
 
+    # Header only: a key in the query string ends up in error messages.
     headers = {"X-API-KEY": API_KEY}
-    query = {"apikey": API_KEY}
-    if params:
-        query.update(params)
-
-    return request_with_backoff(url, headers=headers, params=query).json()
+    return request_with_backoff(url, headers=headers, params=params).json()
 
 
 def classifications_for_state(state_code):

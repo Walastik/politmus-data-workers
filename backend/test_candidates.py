@@ -518,7 +518,7 @@ class CandidateSyncTests(unittest.TestCase):
         })
 
     def _run_totals(self, **kwargs):
-        def get(url, params=None, timeout=None):
+        def get(url, params=None, headers=None, timeout=None):
             body = fake_detail_fec_get(url.removeprefix(fec_client.BASE_URL), params)
             return SimpleNamespace(status_code=200, json=lambda: body, raise_for_status=lambda: None)
 

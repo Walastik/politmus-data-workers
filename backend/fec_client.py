@@ -35,6 +35,7 @@ from config import FEC_API_KEY
 from congress_client import INITIAL_BACKOFF_SECONDS, MAX_RETRIES, _retry_wait_seconds
 from database import SessionLocal
 from init_db import ensure_schema
+from key_redaction import safe_request_error
 from sqlalchemy import func
 
 from models import Candidacy, Official, OfficialFinanceTotal, PacContribution, PacContributionSync
@@ -154,9 +155,10 @@ def requests_left():
 def fec_get(path, params=None):
     """GET JSON from OpenFEC with pacing and 429/5xx backoff."""
     url = BASE_URL + path
-    query = {"api_key": API_KEY}
-    if params:
-        query.update(params)
+    # Header only (api.data.gov accepts X-Api-Key): a key in the query string
+    # ends up in error messages.
+    headers = {"X-Api-Key": API_KEY}
+    query = dict(params or {})
 
     delay = INITIAL_BACKOFF_SECONDS
     last_error = None
@@ -167,10 +169,10 @@ def fec_get(path, params=None):
         _request_budget["used"] += 1
         time.sleep(REQUEST_PAUSE_SECONDS)
         try:
-            response = requests.get(url, params=query, timeout=30)
+            response = requests.get(url, headers=headers, params=query, timeout=30)
         except requests.RequestException as exc:
-            last_error = exc
-            print(f"  Request error ({exc}); retrying in {delay:.1f}s...")
+            last_error = safe_request_error(exc)
+            print(f"  Request error ({last_error}); retrying in {delay:.1f}s...")
             time.sleep(delay)
             delay *= 2
             continue
@@ -198,7 +200,10 @@ def fec_get(path, params=None):
             )
             continue
 
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            raise safe_request_error(exc) from None
         return response.json()
 
     if last_error:
