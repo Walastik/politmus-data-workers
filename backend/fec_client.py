@@ -758,8 +758,19 @@ def sync_official_pacs(session, official, today=None, fec_ids=None):
             committees[fec_id] = fetch_committees(fec_id)
     official.fec_committees = committees
 
+    # Two FEC IDs can share a committee. Fetch each committee and period once,
+    # for the ID with the latest coverage (the later ID on a tie).
+    owners = {}
     for fec_id, period, coverage_end_date in targets:
         for committee_id in committees_for_period(committees[fec_id], period):
+            owner = owners.get((committee_id, period))
+            if owner is None or (coverage_end_date or date.min) >= (owner[1] or date.min):
+                owners[(committee_id, period)] = (fec_id, coverage_end_date)
+
+    for fec_id, period, coverage_end_date in targets:
+        for committee_id in committees_for_period(committees[fec_id], period):
+            if owners[(committee_id, period)][0] != fec_id:
+                continue
             key = (official.id, committee_id, period)
             sync = session.get(PacContributionSync, key)
             if not pac_sync_due(sync, period, coverage_end_date, today):
@@ -808,6 +819,8 @@ def sync_official_pacs(session, official, today=None, fec_ids=None):
             sync.fetched_at = now
             stats["periods"] += 1
             stats["gifts"] += len(seen)
+            # The session doesn't autoflush, and the deletes above only see flushed gifts.
+            session.flush()
     return stats
 
 
