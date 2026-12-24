@@ -66,6 +66,11 @@ REQUEST_PAUSE_SECONDS = 0.2
 SENATE_REQUEST_PAUSE_SECONDS = float(os.getenv("SENATE_REQUEST_PAUSE_SECONDS", "1.0"))
 MAX_RETRIES = 5
 INITIAL_BACKOFF_SECONDS = 1.0
+# `enrich`: how long before looking up a bill's missing fields again, and how
+# long one run may take. GitHub stops the whole Congress job at 6 hours, and
+# the steps after enrich need their share.
+ENRICHMENT_RECHECK_DAYS = 3
+ENRICHMENT_MAX_MINUTES = 90
 
 # Senate.gov <document_type> values, stripped of spaces and periods.
 SENATE_DOCUMENT_TYPE_MAP = {
@@ -1365,12 +1370,61 @@ def _latest_summary_text(summaries):
     return stripped or None
 
 
-def sync_bill_enrichment():
-    """Fill missing policy area, summary, dates, sponsorship, and vote velocity."""
+def enrichment_due_query(session, now):
+    """Bills missing a field that are due for a lookup, most useful first.
+
+    Most bills without a summary simply don't have one yet, so a bill is looked
+    up again only after ENRICHMENT_RECHECK_DAYS. A bill that has just been voted
+    on doesn't wait: vote velocity needs its vote date.
+    """
+    has_votes = exists().where(
+        and_(Vote.roll_call_id == RollCall.id, RollCall.bill_id == Bill.id)
+    )
+    needs_vote_date = and_(Bill.voted_date.is_(None), has_votes)
+    return (
+        session.query(Bill)
+        .filter(
+            # State bills come from OpenStates, not Congress.gov.
+            Bill.id.notlike("ocd-bill/%"),
+            or_(
+                Bill.policy_area.is_(None),
+                Bill.summary.is_(None),
+                Bill.introduced_date.is_(None),
+                Bill.sponsor_party.is_(None),
+                Bill.cosponsor_party_breakdown.is_(None),
+                Bill.bipartisan_type.is_(None),
+                needs_vote_date,
+                Bill.status.is_(None),
+                Bill.latest_action_text.is_(None),
+            ),
+            or_(
+                Bill.enrichment_checked_at.is_(None),
+                Bill.enrichment_checked_at < now - timedelta(days=ENRICHMENT_RECHECK_DAYS),
+                needs_vote_date,
+            ),
+        )
+        .order_by(
+            Bill.enrichment_checked_at.asc().nulls_first(),
+            Bill.latest_action_date.desc().nulls_last(),
+            Bill.id,
+        )
+    )
+
+
+def sync_bill_enrichment(max_minutes=None):
+    """Fill missing policy area, summary, dates, sponsorship, and vote velocity.
+
+    Stops starting new bills after `max_minutes` (None or 0: no limit); the
+    next run continues.
+    """
     _require_api_key()
     ensure_schema()
-    session = SessionLocal()
+    # Bills stay loaded after a commit, so no transaction is open during the
+    # Congress.gov requests. An open one holds locks other jobs wait on.
+    session = SessionLocal(expire_on_commit=False)
+    started = time.monotonic()
     stats = {
+        "bills_left": 0,
         "bills_pending": 0,
         "policy_areas_set": 0,
         "summaries_set": 0,
@@ -1390,38 +1444,25 @@ def sync_bill_enrichment():
     }
 
     try:
-        has_votes = exists().where(
-            and_(Vote.roll_call_id == RollCall.id, RollCall.bill_id == Bill.id)
-        )
-        bills = (
-            session.query(Bill)
-            .filter(
-                or_(
-                    Bill.policy_area.is_(None),
-                    Bill.summary.is_(None),
-                    Bill.introduced_date.is_(None),
-                    Bill.sponsor_party.is_(None),
-                    Bill.cosponsor_party_breakdown.is_(None),
-                    Bill.bipartisan_type.is_(None),
-                    and_(Bill.voted_date.is_(None), has_votes),
-                    Bill.status.is_(None),
-                    Bill.latest_action_text.is_(None),
-                )
-            )
-            .order_by(Bill.id)
-            .all()
-        )
+        bills = enrichment_due_query(session, _utc_now_naive()).all()
+        session.commit()
         stats["bills_pending"] = len(bills)
         print(
-            f"Found {len(bills)} bill(s) missing policy area, summary, "
-            "dates, and/or sponsorship fields."
+            f"Found {len(bills)} bill(s) due for a lookup of missing policy area, "
+            "summary, dates, and/or sponsorship fields."
         )
 
         for index, bill in enumerate(bills, start=1):
+            if max_minutes and time.monotonic() - started >= max_minutes * 60:
+                stats["bills_left"] = len(bills) - index + 1
+                print(
+                    f"Stopping after {max_minutes:g} minutes; "
+                    f"{stats['bills_left']} bill(s) left for the next run."
+                )
+                break
+
             parsed = parse_bill_id(bill.id)
             if parsed is None:
-                if str(bill.id).startswith("ocd-bill/"):
-                    continue
                 print(f"[{index}/{len(bills)}] Skipping unparseable id {bill.id!r}.")
                 stats["bills_failed"] += 1
                 continue
@@ -1430,6 +1471,26 @@ def sync_bill_enrichment():
             print(f"[{index}/{len(bills)}] {bill.id} — enriching...")
             changed = False
             detail = None
+            # A bill Congress.gov couldn't answer for is tried again next run.
+            # A 404 is an answer: check back after the usual wait.
+            request_failed = False
+
+            # The list can be hours old by now, so reload the bill and read
+            # everything else needed before the first request.
+            session.refresh(bill)
+            roll_calls = (
+                session.query(RollCall).filter_by(bill_id=bill.id).all()
+                if bill.status is None
+                else []
+            )
+            needs_vote_date = bill.voted_date is None and (
+                session.query(Vote.id)
+                .join(RollCall, RollCall.id == Vote.roll_call_id)
+                .filter(RollCall.bill_id == bill.id)
+                .first()
+                is not None
+            )
+            session.commit()
 
             needs_detail = (
                 bill.introduced_date is None
@@ -1444,12 +1505,14 @@ def sync_bill_enrichment():
                     detail = fetch_bill_detail(congress, bill_type, number)
                 except requests.HTTPError as exc:
                     status = getattr(exc.response, "status_code", "?")
+                    request_failed |= status != 404
                     print(
                         f"  HTTP {status} fetching bill detail; "
                         "skipping introduced date and sponsorship."
                     )
                     stats["bills_failed"] += 1
                 except (requests.RequestException, RuntimeError) as exc:
+                    request_failed = True
                     print(f"  Failed to fetch bill detail: {exc}")
                     stats["bills_failed"] += 1
 
@@ -1475,9 +1538,6 @@ def sync_bill_enrichment():
                     preview = action_text.replace("\n", " ")[:80]
                     print(f"  latest_action={preview!r}")
                 if bill.status is None:
-                    roll_calls = (
-                        session.query(RollCall).filter_by(bill_id=bill.id).all()
-                    )
                     bill.status = derive_bill_status(
                         bill.latest_action_text,
                         origin_chamber=origin_chamber_from_bill_id(bill.id),
@@ -1495,6 +1555,8 @@ def sync_bill_enrichment():
                 sponsor_party, breakdown, bipartisan_type = _load_sponsorship_fields(
                     congress, bill_type, number, detail
                 )
+                if breakdown is None:
+                    request_failed = True
                 if bill.sponsor_party is None and sponsor_party:
                     bill.sponsor_party = sponsor_party
                     stats["sponsor_party_set"] += 1
@@ -1523,40 +1585,36 @@ def sync_bill_enrichment():
                         print("  No policyArea on subjects response.")
                 except requests.HTTPError as exc:
                     status = getattr(exc.response, "status_code", "?")
+                    request_failed |= status != 404
                     print(f"  HTTP {status} fetching subjects; skipping policy area.")
                     stats["bills_failed"] += 1
                 except (requests.RequestException, RuntimeError) as exc:
+                    request_failed = True
                     print(f"  Failed to fetch subjects: {exc}")
                     stats["bills_failed"] += 1
 
-            if bill.voted_date is None:
-                vote_exists = (
-                    session.query(Vote.id)
-                    .join(RollCall, RollCall.id == Vote.roll_call_id)
-                    .filter(RollCall.bill_id == bill.id)
-                    .first()
-                    is not None
-                )
-                if vote_exists:
-                    try:
-                        actions = fetch_bill_actions(congress, bill_type, number)
-                        voted_date = _latest_vote_date(actions)
-                        if voted_date:
-                            bill.voted_date = voted_date
-                            stats["voted_dates_set"] += 1
-                            changed = True
-                            print(f"  voted_date={voted_date.isoformat()}")
-                        else:
-                            print("  No recorded vote date on actions response.")
-                    except requests.HTTPError as exc:
-                        status = getattr(exc.response, "status_code", "?")
-                        print(
-                            f"  HTTP {status} fetching actions; skipping vote date."
-                        )
-                        stats["bills_failed"] += 1
-                    except (requests.RequestException, RuntimeError) as exc:
-                        print(f"  Failed to fetch actions: {exc}")
-                        stats["bills_failed"] += 1
+            if needs_vote_date:
+                try:
+                    actions = fetch_bill_actions(congress, bill_type, number)
+                    voted_date = _latest_vote_date(actions)
+                    if voted_date:
+                        bill.voted_date = voted_date
+                        stats["voted_dates_set"] += 1
+                        changed = True
+                        print(f"  voted_date={voted_date.isoformat()}")
+                    else:
+                        print("  No recorded vote date on actions response.")
+                except requests.HTTPError as exc:
+                    status = getattr(exc.response, "status_code", "?")
+                    request_failed |= status != 404
+                    print(
+                        f"  HTTP {status} fetching actions; skipping vote date."
+                    )
+                    stats["bills_failed"] += 1
+                except (requests.RequestException, RuntimeError) as exc:
+                    request_failed = True
+                    print(f"  Failed to fetch actions: {exc}")
+                    stats["bills_failed"] += 1
 
             if bill.summary is None:
                 try:
@@ -1572,19 +1630,25 @@ def sync_bill_enrichment():
                         print("  No CRS summary on summaries response.")
                 except requests.HTTPError as exc:
                     status = getattr(exc.response, "status_code", "?")
+                    request_failed |= status != 404
                     print(f"  HTTP {status} fetching summaries; skipping summary.")
                     stats["bills_failed"] += 1
                 except (requests.RequestException, RuntimeError) as exc:
+                    request_failed = True
                     print(f"  Failed to fetch summaries: {exc}")
                     stats["bills_failed"] += 1
 
+            if not request_failed:
+                bill.enrichment_checked_at = _utc_now_naive()
             if changed:
                 session.flush()
                 record_bill_events(session, bill)
-                session.commit()
             else:
                 stats["bills_unchanged"] += 1
+            session.commit()
 
+        # Velocity compares stored values, so drop the copies loaded above.
+        session.expire_all()
         velocity_stats = refresh_bill_velocity(session)
         session.commit()
         stats["velocity_bills_scored"] = velocity_stats["bills_scored"]
@@ -2780,6 +2844,7 @@ def sync_recent_bills(limit=50, congress=CURRENT_CONGRESS, sync_votes=True, sinc
     session = SessionLocal()
     stats = {
         "bills_fetched": 0,
+        "bills_not_found": 0,
         "bills_upserted": 0,
         "bills_with_sponsor": 0,
         "bills_without_sponsor": 0,
@@ -2814,7 +2879,16 @@ def sync_recent_bills(limit=50, congress=CURRENT_CONGRESS, sync_votes=True, sinc
             print(
                 f"[{index}/{len(bills)}] {bill_id} — fetching detail..."
             )
-            detail = fetch_bill_detail(item_congress, bill_type, number)
+            try:
+                detail = fetch_bill_detail(item_congress, bill_type, number)
+            except requests.HTTPError as exc:
+                if getattr(exc.response, "status_code", None) != 404:
+                    raise
+                # Congress.gov can list a new bill before its page exists.
+                # It's listed again when it changes, so a later run gets it.
+                print("  HTTP 404 fetching bill detail; skipping this bill.")
+                stats["bills_not_found"] += 1
+                continue
             title = detail.get("title") or item.get("title")
             sponsor = _sponsor_record(detail)
             bioguide_id = sponsor.get("bioguideId")
@@ -2917,6 +2991,7 @@ def sync_recent_bills(limit=50, congress=CURRENT_CONGRESS, sync_votes=True, sinc
 def _print_bill_stats(stats):
     print("\nIngest summary")
     print(f"  Bills fetched:              {stats['bills_fetched']}")
+    print(f"  Bills not found (404):      {stats.get('bills_not_found', 0)}")
     print(f"  Bills upserted:             {stats['bills_upserted']}")
     print(f"  Bills with linked official: {stats['bills_with_sponsor']}")
     print(f"  Bills with no sponsor:      {stats['bills_without_sponsor']}")
@@ -3032,7 +3107,8 @@ def _print_sponsor_stats(stats):
 
 def _print_enrichment_stats(stats):
     print("\nBill enrichment summary")
-    print(f"  Bills missing fields:   {stats['bills_pending']}")
+    print(f"  Bills due for lookup:   {stats['bills_pending']}")
+    print(f"  Left for the next run:  {stats.get('bills_left', 0)}")
     print(f"  Policy areas set:       {stats['policy_areas_set']}")
     print(f"  Summaries set:          {stats['summaries_set']}")
     print(f"  Introduced dates set:   {stats['introduced_dates_set']}")
@@ -3151,6 +3227,13 @@ def main():
         action="append",
         help="For context and related: only this bill (e.g. 119-hr-9340); repeatable.",
     )
+    parser.add_argument(
+        "--max-minutes",
+        type=float,
+        default=ENRICHMENT_MAX_MINUTES,
+        help="For enrich: stop starting new bills after this long; the next run "
+        f"continues (default {ENRICHMENT_MAX_MINUTES}, 0 for no limit).",
+    )
     parser.add_argument("--bill-type", help="Bill type for the votes command, e.g. hr.")
     parser.add_argument("--bill-number", help="Bill number for the votes command, e.g. 1.")
     args = parser.parse_args()
@@ -3175,7 +3258,7 @@ def main():
         return
 
     if args.command == "enrich":
-        enrichment_stats = sync_bill_enrichment()
+        enrichment_stats = sync_bill_enrichment(max_minutes=args.max_minutes)
         _print_enrichment_stats(enrichment_stats)
         return
 
