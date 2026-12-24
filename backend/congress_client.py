@@ -13,6 +13,7 @@ from api.census import sitting_congress
 from api.filters import classify_bipartisan_type, normalize_party, normalize_state
 from database import SessionLocal
 from init_db import ensure_schema
+from key_redaction import safe_request_error, strip_key_params
 from models import Bill, Official, RollCall, SenateRollCall, Vote
 from services import leadership
 from services.bill_analytics import refresh_bill_velocity
@@ -113,9 +114,11 @@ def congress_get(url, params=None):
     _require_api_key()
     if url.startswith("/"):
         url = BASE_URL + url
+    url = strip_key_params(url)
 
+    # Header only: a key in the query string ends up in error messages.
     headers = {"X-Api-Key": API_KEY}
-    query = {"format": "json", "api_key": API_KEY}
+    query = {"format": "json"}
     if params:
         query.update(params)
 
@@ -127,8 +130,8 @@ def congress_get(url, params=None):
         try:
             response = requests.get(url, headers=headers, params=query, timeout=30)
         except requests.RequestException as exc:
-            last_error = exc
-            print(f"  Request error ({exc}); retrying in {delay:.1f}s...")
+            last_error = safe_request_error(exc)
+            print(f"  Request error ({last_error}); retrying in {delay:.1f}s...")
             time.sleep(delay)
             delay *= 2
             continue
@@ -146,7 +149,10 @@ def congress_get(url, params=None):
             )
             continue
 
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            raise safe_request_error(exc) from None
         return response.json()
 
     if last_error:
