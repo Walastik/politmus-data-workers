@@ -142,6 +142,7 @@ class Kind:
 
 
 KINDS = (
+    Kind("fly_auth", "The Fly proxy can't sign in", r"^Fly proxy:"),
     Kind("database", "Database connection", r"OperationalError|connection to server|could not connect to server|server closed the connection|Database:"),
     Kind("ollama_down", "Ollama isn't answering", r"Connection refused|ConnectError|Ollama is not answering|\[Errno 61\]"),
     Kind("model_missing", "A model isn't pulled", r"model ['\"]?[\w.:/-]+['\"]? not found"),
@@ -180,7 +181,15 @@ def fixes(kind: Kind, failures: list[Failure]) -> list[str]:
         models = sorted({m for f in failures for m in MODEL_RE.findall(f.message)})
         return [f"ollama pull {m}" for m in models] or ["ollama list   # then ollama pull the missing tag"]
     advice = {
-        "database": "Check DATABASE_URL in .env and the Fly connection (fly status -a politmus-db-2); the next pass retries.",
+        "fly_auth": (
+            "fly tokens create deploy -a politmus-db-2 -n mac-mini-db-proxy -x 8760h   "
+            "# set FLY_DB_PROXY_TOKEN to it in .env (or run fly auth login), then: "
+            "launchctl kickstart -k gui/$(id -u)/com.politmus.fly-db-proxy"
+        ),
+        "database": (
+            "Check DATABASE_URL in .env, the proxy's log (tail ~/Library/Logs/politmus/fly-proxy.log) "
+            "and the database (fly status -a politmus-db-2); the next pass retries."
+        ),
         "ollama_down": "open -a Ollama   # or: brew services restart ollama; check with curl -s localhost:11434/api/version",
         "lock": "A manual or lab run held that worker's lock, so the step skipped this pass. Nothing to fix unless it repeats.",
         "matching": "cd backend && venv/bin/python match_targets.py && cd .. && ./scripts/run_scoring.sh",
@@ -597,6 +606,25 @@ def required_models() -> dict[str, str]:
     }
 
 
+FLY_AUTH_RE = re.compile(r"session has expired|no access token|token (has )?expired|unauthori[sz]ed|not authorized", re.IGNORECASE)
+
+
+def fly_proxy_auth_error(log: Path) -> str | None:
+    """The proxy's latest sign-in error, unless it has started proxying since."""
+    try:
+        with log.open("rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 8192))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if line.startswith("Proxying "):
+            return None
+        if FLY_AUTH_RE.search(line):
+            return line.strip().removeprefix("Error: ")
+    return None
+
+
 def preflight() -> int:
     """Print each check; non-zero when the cycle can't do useful work."""
     import httpx
@@ -629,6 +657,8 @@ def preflight() -> int:
             if line.strip() and not line.startswith("[SQL:")
         )
         problems.append(f"Database: {type(exc).__name__}: {detail}")
+        if proxy_problem := fly_proxy_auth_error(LOG_DIR / "fly-proxy.log"):
+            problems.append(f"Fly proxy: {proxy_problem}")
     for problem in problems:
         print(f"PROBLEM: {problem}")
     return 1 if problems else 0
