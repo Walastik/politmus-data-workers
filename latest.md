@@ -1,56 +1,43 @@
-# Mac Mini report: Thu Dec 24, 2026
+# Mac Mini report: Fri Dec 25, 2026
 
-⚠️ Degraded: 4 of 4 passes ran, 3 step(s) failed.
+✅ Healthy: 3 of 4 passes ran and every step finished.
 
-Covers Dec 23 07:00 to Dec 24 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 24 07:00 to Dec 25 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills | 78 bills selected · 78 ok (saved) · 130 intents saved |
-| Debates | 17 due · 17 ok |
-| Officials' positions | 100 officials selected · 67 extracted · 14 no positions found · 1,814 stances saved · 1 failed |
+| Bills | 17 bills selected · 17 ok (saved) · 27 intents saved |
+| Debates |  |
+| Officials' positions | 75 officials selected · 55 extracted · 7 no positions found · 1,834 stances saved |
 | Candidates' positions |  |
 | Target matching |  |
-| Scoring | 4 updated · 4,086 unchanged |
+| Scoring | 2 updated · 2,452 unchanged |
 
 ## Backlog
 
 | | Now | Last report | Change |
 |---|---:|---:|---:|
-| Bills due | 0 | 13 | -13 |
-| Officials due | 97 | 106 | -9 |
+| Bills due | 0 | 0 | +0 |
+| Officials due | 56 | 97 | -41 |
 | Candidates due | 0 | 0 | +0 |
 
 Due means what the next pass would pick up: new, changed, failed and waiting to retry, or older than 30 days.
 
 ## Errors
 
-### Database connection (2)
-
-- Bills: Bill classification run failed: (psycopg2.OperationalError) server closed the connection unexpectedly
-- Officials' positions: Official positions run failed: (psycopg2.OperationalError) server closed the connection unexpectedly
-
-```bash
-Check DATABASE_URL in .env, the proxy's log (tail ~/Library/Logs/politmus/fly-proxy.log) and the database (fly status -a politmus-db-2); the next pass retries.
-```
-
-### Other errors (1)
-
-- Debates: (Background on this error at: https://sqlalche.me/e/20/e3q8)
+None.
 
 ## Passes
 
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
-| 02:12 | 5h03m |  |  |  |  | ✅ | ✅ | ✅ | ✅ |
-| 07:30 | 4h14m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 13:30 | 2h13m | ✅ | ✅ | ❌ exit 1 | ❌ exit 1 | ❌ exit 1 | ✅ | ✅ | ✅ |
-| 19:30 | 4h59m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 01:30 | 5h17m | ✅ | ✅ | ✅ | ✅ | ✅ some items failed | ✅ | ✅ | ✅ |
+| 07:30 | 5h26m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 13:30 | 7h14m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 01:30 | 4h15m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-Code: Now at b5d28d6 Point jobs at the restored database; fewer scheduled runs (#118); Now at fb87583 Stop ingest jobs from blocking each other (#122)
+Code: Now at fb87583 Stop ingest jobs from blocking each other (#122)
 
 ## Machine
 
