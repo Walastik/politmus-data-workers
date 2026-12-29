@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from models import BillEffect, OfficialSourcePage, OfficialStance, PolicyTarget
 from services.bill_effects import (
+    LABEL_RULES,
     Direction,
     Magnitude,
     Mechanism,
@@ -352,6 +353,9 @@ def build_position_messages(
     user = (
         "\n".join(lines)
         + f"\n\n<page>\n{chunk.text}\n</page>\n\n"
+        + f"{LABEL_RULES}\n"
+        + "Direction still describes the policy action the text talks about, and stance says whether "
+        + "the official supports or opposes it.\n\n"
         + "Extract the official's stated policy positions. Return JSON matching the schema."
     )
     return [

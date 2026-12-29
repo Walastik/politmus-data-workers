@@ -16,6 +16,7 @@ os.environ.setdefault(
 from pydantic import ValidationError
 
 from models import OfficialPositionSync
+from services.bill_effects import EFFECT_LABEL_DEFINITIONS, LABEL_RULES
 from services.official_positions import (
     POLICY_AREAS,
     Chunk,
@@ -205,6 +206,15 @@ class PromptTests(unittest.TestCase):
         self.assertIn("<page>\nSome text.\n</page>", user)
         self.assertIn("Medicaid; ICE", user)
         self.assertIn("Section: Climate", user)
+
+    def test_label_rules_are_in_the_message_not_the_version(self):
+        chunk = Chunk("https://x.gov/congress", "Climate", "Some text.", None)
+        user = build_position_messages("SYSTEM", OFFICIAL, chunk)[1]["content"]
+        self.assertIn(LABEL_RULES, user)
+        self.assertGreater(user.index(LABEL_RULES), user.index("</page>"))
+        # The local prompts include these definitions, so adding the rules to
+        # them would make every official and bill due again.
+        self.assertNotIn(LABEL_RULES, EFFECT_LABEL_DEFINITIONS)
 
     def test_link_selector_maps_numbers_to_urls_and_ignores_out_of_range(self):
         candidates = [SimpleNamespace(url=f"https://x.gov/{i}", text=f"L{i}") for i in range(3)]
@@ -561,7 +571,7 @@ class ExtractPositionsTests(unittest.TestCase):
         calls = []
 
         def chat_fn(messages, schema):
-            page = messages[1]["content"]
+            page = messages[1]["content"].split("<page>")[1].split("</page>")[0]
             calls.append(len(page))
             if "Medicaid" in page and "Clean Jobs" in page:
                 raise TruncatedOutputError("cut off")

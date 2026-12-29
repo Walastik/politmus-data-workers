@@ -25,6 +25,7 @@ from bill_classifier import (
 )
 from services.bill_classification import (
     MIN_SUMMARY_CHARS,
+    REJECT_ADMIN_FUNDING,
     REJECT_BILL_TARGET,
     REJECT_CITATION,
     BillClassification,
@@ -38,12 +39,14 @@ from services.bill_classification import (
     model_from_version,
     classify_bill,
     input_hash,
+    build_summary_messages,
     limit_intents,
     merge_intents,
     metadata_is_complete,
     summary_text,
     verify_intents,
 )
+from services.bill_effects import LABEL_RULES
 from services.official_positions import SourceText, chunk_source
 
 BILL = BillSnapshot(
@@ -212,6 +215,26 @@ class VerifyIntentsTests(unittest.TestCase):
         self.assertEqual([i.target for i in kept], ["Clean Water Act"])
         self.assertEqual(rejected[REJECT_BILL_TARGET], 2)
 
+    def test_rejects_money_to_implement_another_provision(self):
+        admin = "The section provides $15 million for FY2026 for the CMS to implement these provisions."
+        program = "It also provides $100 million for FY2027 to support state HCBS programs."
+        grants = "The bill provides $5 million to carry out the grant program."
+        cut = "This section limits federal payments to states."
+        text = " ".join((cut, admin, program, grants))
+        kept, rejected = verify_intents(parsed(
+            intent(target="Medicaid Eligibility", citation=admin),
+            intent(target="Medicaid Eligibility", mechanism="regulation", citation=admin),
+            intent(target="Home Care", citation=f"{admin} {program}"),
+            intent(target="Rural Grants", citation=grants),
+            intent(target="Medicaid Payments", citation=f"{cut} {admin}", direction="decrease"),
+        ), text)
+        self.assertEqual(
+            [(i.target, i.mechanism) for i in kept],
+            [("Medicaid Eligibility", "regulation"), ("Home Care", "funding"), ("Rural Grants", "funding"),
+             ("Medicaid Payments", "funding")],
+        )
+        self.assertEqual(rejected[REJECT_ADMIN_FUNDING], 1)
+
 
 class MergeIntentsTests(unittest.TestCase):
     def test_duplicates_merge_keeping_the_higher_magnitude(self):
@@ -355,6 +378,11 @@ class ClassifyShortBillTests(unittest.TestCase):
         self.assertEqual(metadata["intents"][0]["legal_force"], "advisory")
         self.assertEqual(result.effects_output().effects[0].legal_force, "advisory")
 
+    def test_messages_carry_the_label_rules(self):
+        model = FakeModel(full=full_json(intent()))
+        classify_bill(BILL, self.text, prompt="P", chat_fn=model)
+        self.assertIn(LABEL_RULES, model.calls[0][1])
+
     def test_missing_eli5_is_filled_by_a_summaries_call(self):
         model = FakeModel(
             full=full_json(intent(), eli5=""),
@@ -413,6 +441,8 @@ class ClassifyLongBillTests(unittest.TestCase):
         self.assertTrue(all(i.magnitude == "medium" for i in result.intents))
         self.assertGreater(result.rejected[REJECT_CITATION], 0)
         summary_user = model.calls[-1][1]
+        self.assertIn("not just the beginning of the bill", summary_user)
+        self.assertTrue(all(LABEL_RULES in user for _, user in model.calls[:-1]))
         self.assertIn("Program 3 / funding / increase", summary_user)
         self.assertIn("Big Omnibus Act", summary_user)
         self.assertTrue(any("chunk 1/" in line for line in logs))
@@ -431,6 +461,19 @@ class ClassifyLongBillTests(unittest.TestCase):
         self.assertEqual((len(result.intents), result.cut), (4, 2))
         self.assertEqual(result.metadata(model="m", version="v", classified_at="t")["intents_cut"], 2)
         self.assertEqual(model.calls[-1][1].count(" / funding / increase"), 2)
+
+    def test_summary_call_quotes_only_the_major_intents(self):
+        long_quote = "Leasing rules are loosened " + "for federal land " * 40
+        major, minor = parsed(
+            intent(target="Oil and Gas Leasing", citation=long_quote, magnitude="high"),
+            intent(target="Report", citation="A report is due.", magnitude="low"),
+        )
+        user = build_summary_messages("P", BILL, "Overview.", [major, minor])[-1]["content"]
+        line = next(x for x in user.splitlines() if x.startswith("- Oil and Gas Leasing"))
+        self.assertIn(': "Leasing rules are loosened', line)
+        self.assertTrue(line.endswith(' ..."'))
+        self.assertLess(len(line), 500)
+        self.assertNotIn("A report is due.", user)
 
     def test_chunk_failure_names_the_chunk(self):
         def chunk(user):

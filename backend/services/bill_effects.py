@@ -64,6 +64,42 @@ raising the limit loosens it, so "increases the statutory debt limit by $4 \
 trillion" is Statutory Debt Limit / regulation / decrease
 """
 
+# Sent in the user message of both extractions, not in EFFECT_LABEL_DEFINITIONS:
+# the local prompts include those definitions, so editing them changes every
+# version and makes every bill and official due again.
+#
+# "Regulation" alone is ambiguous for a program: a rule that removes people
+# from Medicaid is more regulation and less eligibility. The target has to say
+# which one the direction is about.
+LABEL_RULES = """\
+Naming the target and choosing the direction. The direction must be true of the \
+target exactly as you named it: read it back as "after this change there is more \
+[target]" (increase) or "less [target]" (decrease).
+- Programs and benefits under regulation: never use the program's name alone \
+(not "Medicaid", "Medicare", "SNAP", "Medicaid Expansion"). Say what changes:
+  - Who can get it, or how much they get: name the access and the group, e.g. \
+"Medicaid Eligibility for Immigrants", "SNAP Eligibility", "Retroactive Medicaid \
+Coverage". Fewer people or less coverage is a decrease, even when it is done by \
+adding a rule. More people or more coverage is an increase.
+  - A condition, check, cost, or limit people must meet to get it: name that \
+requirement, e.g. "Medicaid Work Requirements", "Medicaid Eligibility Checks", \
+"Medicaid Cost-Sharing", "Student Loan Limits". New, stricter, or more frequent \
+is an increase; removed or looser is a decrease.
+  - Use one of the two for a change, never both.
+- Activities and industries under regulation (drilling, leasing, mining, logging, \
+building, lending): "Oil and Gas Leasing / decrease" reads as less leasing, so do \
+not use it for looser rules. If the change allows or requires more of the activity, \
+name the activity and use increase ("Offshore Oil and Gas Leasing", increase). If it \
+only removes or adds rules, name the rules ("Small Business Regulations", decrease).
+- Funding is the money that reaches the target. Limiting, capping, or reducing \
+what a program pays is a decrease. Money an agency gets to carry out, write rules \
+for, or enforce another provision is not funding for the program: do not label it.
+- Taxation: when the target is a deduction, exemption, or credit, raising, \
+extending, or creating it is an increase even though people owe less tax; ending \
+or shrinking it is a decrease. For a cap on a deduction, name the deduction, not \
+the cap: raising the cap is an increase. Exemptions from duties and tariffs are \
+taxation too, not regulation."""
+
 DEFAULT_EXTRACTION_PROMPT = """\
 You extract the policy effects of U.S. federal legislation from its \
 Congressional Research Service (CRS) summary.
