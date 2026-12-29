@@ -1,15 +1,15 @@
-# Mac Mini report: Mon Dec 28, 2026
+# Mac Mini report: Tue Dec 29, 2026
 
 ✅ Healthy: 4 of 4 passes ran and every step finished. 1 item(s) failed and will retry on their own.
 
-Covers Dec 27 07:00 to Dec 28 07:00 (CST). Written by dexter-mini at 07:00.
+Covers Dec 28 07:00 to Dec 29 07:00 (CST). Written by dexter-mini at 07:00.
 
 ## What got done
 
 | Step | Last 24 hours |
 |---|---|
-| Bills |  |
-| Debates |  |
+| Bills | 17 bills selected · 17 ok (saved) · 28 intents saved |
+| Debates | 3 due · 3 ok |
 | Officials' positions | 5 officials selected · 4 blocked · 1 failed |
 | Candidates' positions |  |
 | Target matching |  |
@@ -42,8 +42,8 @@ for id in M001225; do ./scripts/run_positions.sh --official-id "$id" --force --t
 | Pass | Took | Code update | Preflight | Bills | Debates | Officials' positions | Candidates' positions | Target matching | Scoring |
 |---|---|---|---|---|---|---|---|---|---|
 | 07:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 13:30 | 24m | ✅ | ✅ | ✅ | ✅ | ✅ some items failed | ✅ | ✅ | ✅ |
-| 19:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 13:30 | 26m | ✅ | ✅ | ✅ | ✅ | ✅ some items failed | ✅ | ✅ | ✅ |
+| 19:30 | 31m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 01:30 | 1m | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 Code: Now at fb87583 Stop ingest jobs from blocking each other (#122)
