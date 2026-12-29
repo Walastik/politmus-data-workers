@@ -88,6 +88,14 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(row.endswith("| 2 | 1 |"), row)
         self.assertIn("### 119-hr-1: Rural Hospitals Act", report)
 
+    def test_report_shows_labels_cut_by_the_limit(self):
+        base, other = run("base", bill_answer(), page_answer(QUOTE)), run("other", bill_answer(), page_answer(QUOTE))
+        other["bills"]["119-hr-1"]["cut"] = 12
+        report = lab.render_comparison([base, other])
+        row = next(line for line in report.splitlines() if line.startswith("| other"))
+        self.assertIn("| 2 | 12 | 0 (0.0%) |", row)
+        self.assertIn("- Labels: 1 kept, 12 cut", report)
+
     def test_report_shows_failures(self):
         report = lab.render_comparison([
             run("base", bill_answer(), page_answer(QUOTE)),

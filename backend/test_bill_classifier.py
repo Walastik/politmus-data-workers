@@ -5,6 +5,7 @@ import threading
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault(
     "DATABASE_URL",
@@ -37,6 +38,7 @@ from services.bill_classification import (
     model_from_version,
     classify_bill,
     input_hash,
+    limit_intents,
     merge_intents,
     metadata_is_complete,
     summary_text,
@@ -235,11 +237,33 @@ class MergeIntentsTests(unittest.TestCase):
         ))
         self.assertEqual(merged[0].direction, "mixed")
 
-    def test_cap_keeps_strongest(self):
-        items = parsed(*[intent(target=f"Program {n}", magnitude="low") for n in range(5)], intent(target="Big", magnitude="high"))
-        merged = merge_intents(items, limit=3)
-        self.assertEqual(merged[0].target, "Big")
-        self.assertEqual(len(merged), 3)
+    def limited(self, limit, *parts):
+        parts = [parsed(*part) for part in parts]
+        merged = merge_intents([i for part in parts for i in part])
+        return [i.target for i in limit_intents(merged, parts, limit)]
+
+    def test_under_the_limit_nothing_changes(self):
+        items = [intent(target="Small", magnitude="low"), intent(target="Big", magnitude="high")]
+        self.assertEqual(self.limited(2, items), ["Big", "Small"])
+
+    def test_limit_keeps_strongest_within_one_part(self):
+        items = [intent(target=f"Program {n}", magnitude="low") for n in range(5)] + [intent(target="Big", magnitude="high")]
+        self.assertEqual(self.limited(3, items), ["Big", "Program 0", "Program 1"])
+
+    def test_limit_does_not_drop_the_end_of_the_bill(self):
+        first = [intent(target=f"Defense {n}", magnitude="high") for n in range(6)]
+        middle = [intent(target=f"Health {n}", magnitude="high") for n in range(6)]
+        last = [intent(target="Student Loans", magnitude="medium"), intent(target="Report", magnitude="low")]
+        self.assertEqual(
+            self.limited(5, first, middle, last),
+            ["Defense 0", "Defense 1", "Health 0", "Health 1", "Student Loans"],
+        )
+
+    def test_limit_counts_a_repeated_target_once_in_its_first_part(self):
+        self.assertEqual(
+            self.limited(2, [intent(target="SNAP"), intent(target="Farm Loans")], [intent(target="SNAP"), intent(target="Medicaid")]),
+            ["SNAP", "Medicaid"],
+        )
 
 
 # -- CRS text and chunking ---------------------------------------------------
@@ -399,6 +423,15 @@ class ClassifyLongBillTests(unittest.TestCase):
         self.assertNotIn("<overview>", next(u for u in chunk_users if f"Part 1 of {result.chunks}" in u))
         self.assertIn("<overview>", next(u for u in chunk_users if f"Part 2 of {result.chunks}" in u))
 
+    def test_limits_keep_every_part_and_count_what_was_cut(self):
+        model = FakeModel(chunk=self.chunk_answer, summaries=json.dumps({"tldr": TLDR, "eli5": ELI5}))
+        with mock.patch("services.bill_classification.MAX_INTENTS", 4), \
+                mock.patch("services.bill_classification.MAX_SUMMARY_INTENTS", 2):
+            result = classify_bill(BILL, self.text, prompt="P", chat_fn=model, chunk_chars=700)
+        self.assertEqual((len(result.intents), result.cut), (4, 2))
+        self.assertEqual(result.metadata(model="m", version="v", classified_at="t")["intents_cut"], 2)
+        self.assertEqual(model.calls[-1][1].count(" / funding / increase"), 2)
+
     def test_chunk_failure_names_the_chunk(self):
         def chunk(user):
             if "Program 4 grants" in user:
@@ -483,6 +516,13 @@ class IsDueTests(unittest.TestCase):
     def test_version_or_input_change_is_due(self):
         self.assertTrue(self.due(self.state(version="bills-v1|pold|m")))
         self.assertTrue(self.due(self.state(current_hash="new")))
+
+    def test_a_bill_at_the_old_cap_is_due(self):
+        self.assertTrue(self.due(self.state(hit_old_cap=True)))
+        # A redo that failed waits its turn like any other failure.
+        self.assertFalse(self.due(self.state(
+            hit_old_cap=True, status="failed", attempts=1, attempted_at=self.now - timedelta(hours=1)
+        )))
 
     def test_failures_back_off_then_cap(self):
         for status in ("failed", "incomplete"):
@@ -768,6 +808,19 @@ class RunClassifierDatabaseTests(unittest.TestCase):
         session.close()
         bill = self._bill()
         self.assertEqual(state.current_hash, input_hash(bill.title, bill.policy_area, bill.summary))
+
+    def test_bill_saved_at_the_old_cap_is_redone_once(self):
+        self._run()
+        meta = dict(self._bill().classification_metadata)
+        self.assertEqual(meta.pop("intents_cut"), 0)
+        self._update(self.BILL_ID, classification_metadata={**meta, "intents": meta["intents"][:1] * 59})
+        self.assertEqual(self._run()["selected"], 0)
+        self._update(self.BILL_ID, classification_metadata={**meta, "intents": meta["intents"][:1] * 60})
+        self.assertEqual(self._run()["ok"], 1)
+        self.assertEqual(self._run()["selected"], 0)
+        # Exactly 60 under the new limit is a real count, not a cut list.
+        self._update(self.BILL_ID, classification_metadata={**meta, "intents": meta["intents"][:1] * 60, "intents_cut": 0})
+        self.assertEqual(self._run()["selected"], 0)
 
     def test_summary_change_reclassifies(self):
         self._run()

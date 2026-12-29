@@ -50,7 +50,15 @@ SCHEMA_VERSION = "bills-v3"
 
 DEFAULT_CHUNK_CHARS = 10_000
 MIN_SUMMARY_CHARS = 20
-MAX_INTENTS = 60
+# Most intents saved per bill. Only the largest bills (reconciliation, NDAA)
+# get near it; past it, every part of the summary still keeps its strongest.
+MAX_INTENTS = 200
+# Most intents listed in the TLDR/ELI5 call for a long bill, so the list fits
+# the context window beside the summary's opening.
+MAX_SUMMARY_INTENTS = 60
+# The cap before "intents_cut" was recorded. It kept the earliest of equally
+# strong intents, so a bill saved with exactly this many may have lost its end.
+OLD_MAX_INTENTS = 60
 # Start of the summary shown with later chunks, so the model can tell a
 # provision that serves the bill's purpose (core) from an add-on (secondary).
 OVERVIEW_CONTEXT_CHARS = 1500
@@ -194,6 +202,7 @@ class ClassificationResult:
     intents: list[BillIntent]
     rejected: dict[str, int] = field(default_factory=dict)
     chunks: int = 1
+    cut: int = 0  # intents over MAX_INTENTS that were not kept
 
     def metadata(self, *, model: str, version: str, classified_at: str) -> dict:
         """JSON for bills.classification_metadata. tldr / eli5 / intents are
@@ -220,6 +229,7 @@ class ClassificationResult:
             "source": SOURCE_CRS_SUMMARY,
             "chunks": self.chunks,
             "rejected": {reason: n for reason, n in self.rejected.items() if n},
+            "intents_cut": self.cut,
         }
 
     def effects_output(self) -> BillEffectsOutput:
@@ -500,9 +510,13 @@ _MAGNITUDE_RANK = {"low": 0, "medium": 1, "high": 2}
 _MAGNITUDE_WEIGHT = {"low": 1, "medium": 2, "high": 3}
 
 
-def merge_intents(intents: list[BillIntent], limit: int = MAX_INTENTS) -> list[BillIntent]:
+def _intent_key(intent: BillIntent) -> tuple[str, str]:
+    return slugify_target(intent.target), intent.mechanism
+
+
+def merge_intents(intents: list[BillIntent]) -> list[BillIntent]:
     """One intent per (target slug, mechanism), in first-seen order, then
-    stable-sorted by magnitude and capped.
+    stable-sorted by magnitude.
 
     Directions vote, weighted by magnitude (high 3, medium 2, low 1); an
     exact tie between different directions becomes "mixed". The strongest
@@ -511,7 +525,7 @@ def merge_intents(intents: list[BillIntent], limit: int = MAX_INTENTS) -> list[B
     """
     groups: dict[tuple[str, str], list[BillIntent]] = {}
     for intent in intents:
-        groups.setdefault((slugify_target(intent.target), intent.mechanism), []).append(intent)
+        groups.setdefault(_intent_key(intent), []).append(intent)
 
     out: list[BillIntent] = []
     for items in groups.values():
@@ -526,7 +540,34 @@ def merge_intents(intents: list[BillIntent], limit: int = MAX_INTENTS) -> list[B
         magnitude = max((i.magnitude for i in items), key=_MAGNITUDE_RANK.__getitem__)
         out.append(chosen.model_copy(update={"direction": direction, "magnitude": magnitude}))
     out.sort(key=lambda i: -_MAGNITUDE_RANK[i.magnitude])
-    return out[:limit]
+    return out
+
+
+def limit_intents(merged: list[BillIntent], parts: list[list[BillIntent]], limit: int) -> list[BillIntent]:
+    """At most limit of the merged intents, in the same order.
+
+    parts are the intents found in each part of the summary, in bill order;
+    a merged intent belongs to the first part that found it. Each part's
+    strongest intent is kept first, then the strongest of the rest, taking
+    turns between parts so a tie does not always go to the start of the bill.
+    """
+    if len(merged) <= limit:
+        return merged
+    first_part: dict[tuple[str, str], int] = {}
+    for number, intents in enumerate(parts):
+        for intent in intents:
+            first_part.setdefault(_intent_key(intent), number)
+
+    started: set[int] = set()
+    seen_at_magnitude: dict[tuple[int, str], int] = {}
+    ranked = []
+    for position, intent in enumerate(merged):  # strongest first
+        part = first_part[_intent_key(intent)]
+        turn = seen_at_magnitude.get((part, intent.magnitude), 0)
+        ranked.append((part in started, -_MAGNITUDE_RANK[intent.magnitude], turn, part, position))
+        started.add(part)
+        seen_at_magnitude[(part, intent.magnitude)] = turn + 1
+    return [merged[position] for position in sorted(row[-1] for row in sorted(ranked)[:limit])]
 
 
 def _add_counts(total: dict[str, int], counts: dict[str, int]) -> None:
@@ -583,13 +624,16 @@ def classify_bill(
         data = load_json(chat_fn(build_full_messages(prompt, bill, text), BillClassification.model_json_schema()))
         kept, counts = verify_intents(parse_intents(data), text)
         _add_counts(rejected, counts)
-        intents = merge_intents(kept)
+        merged = merge_intents(kept)
+        intents = limit_intents(merged, [kept], MAX_INTENTS)
         summaries = parse_summaries(data)
         if summaries is None:
             if log:
                 log("    tldr/eli5 missing; asking for them separately...")
             summaries = _write_summaries(chat_fn, summary_prompt, bill, text, intents, retry_only=True)
-        return ClassificationResult(summaries.tldr, summaries.eli5, intents, rejected, 1)
+        return ClassificationResult(
+            summaries.tldr, summaries.eli5, intents, rejected, 1, cut=len(merged) - len(intents)
+        )
 
     chunks = chunk_source(SourceText(bill.id, text), chunk_chars)
     total = len(chunks)
@@ -618,14 +662,18 @@ def classify_bill(
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(run, numbered))
-    kept = [intent for intents, _ in results for intent in intents]
+    parts = [kept for kept, _ in results]
     for _, counts in results:
         _add_counts(rejected, counts)
-    intents = merge_intents(kept)
+    merged = merge_intents([intent for kept in parts for intent in kept])
+    intents = limit_intents(merged, parts, MAX_INTENTS)
+    listed = limit_intents(merged, parts, MAX_SUMMARY_INTENTS)
     try:
-        summaries = _write_summaries(chat_fn, summary_prompt, bill, chunks[0].text, intents)
+        summaries = _write_summaries(chat_fn, summary_prompt, bill, chunks[0].text, listed)
     except IncompleteSummaries:
         raise
     except Exception as exc:
         raise RuntimeError(f"summary call: {exc}") from exc
-    return ClassificationResult(summaries.tldr, summaries.eli5, intents, rejected, total)
+    return ClassificationResult(
+        summaries.tldr, summaries.eli5, intents, rejected, total, cut=len(merged) - len(intents)
+    )

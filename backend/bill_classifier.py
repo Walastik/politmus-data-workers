@@ -7,8 +7,9 @@ For each due bill: convert the CRS summary to text, classify it in one call
 save bills.classification_metadata plus the matching bill_effects rows.
 
 Idempotent: a bill is re-run only when its summary/title/policy area, the
-local prompt, the schema version, or the model change, or when its last run
-failed or came back without a TLDR/ELI5 (with backoff). Bills without a CRS
+local prompt, the schema version, or the model change, when its last run
+failed or came back without a TLDR/ELI5 (with backoff), or once when the old
+60-intent cap may have cut its list. Bills without a CRS
 summary are recorded as no_summary without calling the model.
 
 Entry point: scripts/classify_bills.py (./scripts/run_classifier.sh).
@@ -27,7 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
-from sqlalchemy import and_, func, literal_column, not_, or_
+from sqlalchemy import and_, case, func, literal_column, not_, or_
 
 from database import SessionLocal
 from init_db import ensure_schema
@@ -36,6 +37,7 @@ from services import llm_runtime
 from services.bill_classification import (
     DEFAULT_CHUNK_CHARS,
     INPUT_HASH_SQL,
+    OLD_MAX_INTENTS,
     REJECT_BILL_TARGET,
     REJECT_CITATION,
     STATUS_FAILED,
@@ -127,6 +129,7 @@ class BillState:
     attempted_at: datetime | None = None
     voted_date: date | None = None
     introduced_date: date | None = None
+    hit_old_cap: bool = False
 
     @property
     def never_attempted(self) -> bool:
@@ -159,7 +162,7 @@ def is_due(
         return last <= now - timedelta(hours=FAILED_BACKOFF_HOURS * max(1, state.attempts))
     if not state.has_metadata or not state.metadata_complete:
         return True
-    if state.version != version:
+    if state.version != version or state.hit_old_cap:
         return True
     return state.input_hash != state.current_hash
 
@@ -193,6 +196,18 @@ METADATA_COMPLETE = and_(
     func.coalesce(func.trim(Bill.classification_metadata["eli5"].astext), "") != "",
     func.jsonb_typeof(Bill.classification_metadata["intents"]) == "array",
 )
+# Saved at the old cap, before the number cut was recorded. CASE, because
+# jsonb_array_length fails on anything that is not an array.
+HIT_OLD_CAP = and_(
+    case(
+        (
+            func.jsonb_typeof(Bill.classification_metadata["intents"]) == "array",
+            func.jsonb_array_length(Bill.classification_metadata["intents"]),
+        ),
+        else_=0,
+    ) == OLD_MAX_INTENTS,
+    not_(Bill.classification_metadata.has_key("intents_cut")),
+)
 CURRENT_HASH = literal_column(INPUT_HASH_SQL)
 
 
@@ -210,6 +225,7 @@ def load_states(session, bill_ids: list[str] | None = None) -> list[BillState]:
         Bill.classification_attempted_at,
         Bill.voted_date,
         Bill.introduced_date,
+        func.coalesce(HIT_OLD_CAP, False),
     )
     if bill_ids is not None:
         query = query.filter(Bill.id.in_(bill_ids))
@@ -227,6 +243,7 @@ def load_states(session, bill_ids: list[str] | None = None) -> list[BillState]:
             attempted_at=row[9],
             voted_date=row[10],
             introduced_date=row[11],
+            hit_old_cap=bool(row[12]),
         )
         for row in query.all()
     ]
@@ -490,7 +507,7 @@ def _process_bill(
     log(f"  [ELI5]  {result.eli5}")
     log(
         f"  -> {len(result.intents)} intent(s) from {result.chunks} chunk(s) "
-        f"in {time.time() - t0:.1f}s (rejected: {reasons})"
+        f"in {time.time() - t0:.1f}s (rejected: {reasons}; over the limit: {result.cut})"
     )
     metadata = result.metadata(model=model_name, version=version, classified_at=now.isoformat() + "Z")
     if dry_run:

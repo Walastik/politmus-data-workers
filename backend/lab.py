@@ -627,6 +627,7 @@ def run_model(model: str, inputs: dict, bill_prompts, position_prompts, make_cha
                 "tldr": answer.tldr,
                 "eli5": answer.eli5,
                 "rejected": sum(answer.rejected.values()),
+                "cut": answer.cut,
                 "items": {
                     f"{i.target} / {i.mechanism}": {"direction": i.direction, "quote": i.citation}
                     for i in answer.intents
@@ -665,6 +666,7 @@ def summarize_model(result: dict) -> dict:
         "failed": sum("error" in r for r in rows),
         "seconds": round(sum(r["seconds"] for r in rows)),
         "kept": kept,
+        "cut": sum(r.get("cut", 0) for r in rows),
         "rejected": rejected,
         "rejected_pct": round(100 * rejected / (kept + rejected), 1) if kept + rejected else 0.0,
         **result["totals"],
@@ -679,8 +681,8 @@ def render_comparison(results: list[dict]) -> str:
     The first model is the baseline the others are compared with."""
     base = results[0]
     out = ["# Model comparison", ""]
-    out.append("| Model | Time | Output tokens/s | Failed | Kept | Rejected | Same label as baseline | Opposite direction |")
-    out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+    out.append("| Model | Time | Output tokens/s | Failed | Kept | Cut | Rejected | Same label as baseline | Opposite direction |")
+    out.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for result in results:
         total = summarize_model(result)
         shared = opposite = 0
@@ -694,10 +696,11 @@ def render_comparison(results: list[dict]) -> str:
         versus = ("baseline", "") if result is base else (str(shared), str(opposite))
         out.append(
             f"| {result['model']} | {total['seconds']}s | {total['tokens_per_second'] or '-'} | {total['failed']} "
-            f"| {total['kept']} | {total['rejected']} ({total['rejected_pct']}%) | {versus[0]} | {versus[1]} |"
+            f"| {total['kept']} | {total['cut']} | {total['rejected']} ({total['rejected_pct']}%) | {versus[0]} | {versus[1]} |"
         )
     out += [
         "",
+        "Cut: labels over the limit for one bill, left out after checking. "
         "Rejected: the quote is not in the source text, or the target is a bill name. "
         "Models name targets differently, so read the lists below before trusting the label counts.",
     ]
@@ -713,6 +716,7 @@ def render_comparison(results: list[dict]) -> str:
                     continue
                 if group == "bills":
                     out += [f"- TL;DR: {row['tldr']}", f"- ELI5: {row['eli5']}"]
+                    out.append(f"- Labels: {len(row['items'])} kept, {row['cut']} cut")
                 for label, item in sorted(row["items"].items()):
                     out.append(f"- {label}: {item['direction']}. \"{item['quote']}\"")
                 if not row["items"]:
