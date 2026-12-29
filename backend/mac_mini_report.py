@@ -237,7 +237,8 @@ def backlog() -> dict[str, int]:
         prompts = bill_classifier.load_local_prompts()
         version = bill_classifier.classifier_version(prompts.for_version(), bill_classifier.DEFAULT_MODEL)
         bills, _ = bill_classifier.select_bills(
-            bill_classifier.load_states(session), version=version, now=bill_classifier.utcnow()
+            bill_classifier.load_states(session), version=version, now=bill_classifier.utcnow(),
+            keep_models=bill_classifier.KEEP_MODELS,
         )
         prompts = official_positions.load_local_prompts()
         version = official_positions.extractor_version(

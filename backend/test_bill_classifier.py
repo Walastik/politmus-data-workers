@@ -48,6 +48,7 @@ from services.bill_classification import (
 )
 from services.bill_effects import LABEL_RULES
 from services.official_positions import SourceText, chunk_source
+from services.target_matching import worker_review_model
 
 BILL = BillSnapshot(
     id="119-hr-9999",
@@ -560,6 +561,35 @@ class IsDueTests(unittest.TestCase):
         self.assertTrue(self.due(self.state(version="bills-v1|pold|m")))
         self.assertTrue(self.due(self.state(current_hash="new")))
 
+    def test_kept_model_results_stand_except_tax_and_health(self):
+        keep = {"keep_models": ("old", "older")}
+        kept = self.state(version="bills-v1|pabc|old")
+        self.assertTrue(self.due(kept))
+        self.assertFalse(self.due(kept, **keep))
+        self.assertTrue(self.due(self.state(version="bills-v1|pabc|old", redo_after_switch=True), **keep))
+        # Anything besides the model still counts.
+        self.assertTrue(self.due(self.state(version="bills-v1|pabc|other"), **keep))
+        self.assertTrue(self.due(self.state(version="bills-v1|pnew|old"), **keep))
+        self.assertTrue(self.due(self.state(version="bills-v2|pabc|old"), **keep))
+        self.assertTrue(self.due(self.state(version=None), **keep))
+        self.assertTrue(self.due(self.state(version="bills-v1|pabc|old", current_hash="new"), **keep))
+        self.assertTrue(self.due(self.state(version="bills-v1|pabc|old", hit_old_cap=True), **keep))
+        # The new model's own tax results are not redone.
+        self.assertFalse(self.due(self.state(redo_after_switch=True), **keep))
+
+    def test_redos_wait_for_new_changed_and_failed_bills(self):
+        old = "bills-v1|pabc|old"
+        states = [
+            self.state(id="redo", version=old, redo_after_switch=True, voted_date=date(2026, 9, 9)),
+            self.state(id="retry", version=old, redo_after_switch=True, status="failed", attempts=1),
+            self.state(id="changed", version=old, redo_after_switch=True, current_hash="new"),
+            self.state(id="kept", version=old),
+            self.state(id="new", has_metadata=False, metadata_complete=False, status=None),
+        ]
+        due, unchanged = select_bills(states, version=self.version, now=self.now, keep_models=("old",))
+        self.assertEqual([s.id for s in due], ["new", "changed", "retry", "redo"])
+        self.assertEqual(unchanged, 1)
+
     def test_a_bill_at_the_old_cap_is_due(self):
         self.assertTrue(self.due(self.state(hit_old_cap=True)))
         # A redo that failed waits its turn like any other failure.
@@ -607,6 +637,14 @@ class IsDueTests(unittest.TestCase):
 
 
 # -- local config / runtime --------------------------------------------------
+
+
+class ReviewModelTests(unittest.TestCase):
+    def test_one_setting_picks_the_reviewer_for_every_worker(self):
+        with mock.patch.dict(os.environ, {"TARGET_REVIEW_MODEL": ""}):
+            self.assertEqual(worker_review_model("qwen4"), "qwen4")
+        with mock.patch.dict(os.environ, {"TARGET_REVIEW_MODEL": "qwen3.6:27b"}):
+            self.assertEqual(worker_review_model("qwen4"), "qwen3.6:27b")
 
 
 class LocalPromptsTests(unittest.TestCase):
@@ -851,6 +889,35 @@ class RunClassifierDatabaseTests(unittest.TestCase):
         session.close()
         bill = self._bill()
         self.assertEqual(state.current_hash, input_hash(bill.title, bill.policy_area, bill.summary))
+
+    def test_switching_models_redoes_only_tax_and_health_bills(self):
+        self._run()
+        switch = {"model": "new-model", "keep_models": ("test-model",)}
+        self.assertEqual(self._run(**switch)["selected"], 0)
+
+        def relabel(**changes):
+            meta = self._bill().classification_metadata
+            self._update(self.BILL_ID, classification_metadata={**meta, "intents": [{**meta["intents"][0], **changes}]})
+
+        relabel(target="Medicaid Work Requirements", mechanism="regulation")
+        self.assertEqual(self._run(**switch)["selected"], 0)
+        relabel(target="medicaid", mechanism="funding")
+        self.assertEqual(self._run(**switch)["selected"], 0)
+        for changes in ({"target": "medicaid", "mechanism": "regulation"},
+                        {"target": "Supplemental Nutrition Assistance Program (SNAP)", "mechanism": "regulation"},
+                        {"target": "Standard Deduction", "mechanism": "taxation"}):
+            relabel(**changes)
+            due = self._run(dry_run=True, **switch)
+            self.assertEqual(due["selected"], 1, changes)
+        self._update(self.BILL_ID, policy_area="Health", classification_input_hash=None)
+        self.assertEqual(self._run(**switch)["ok"], 1)
+        self.assertEqual(self._bill().classification_version.split("|")[-1], "new-model")
+        self.assertEqual(self._run(**switch)["selected"], 0)
+
+    def test_health_bills_are_redone_after_a_switch(self):
+        self._update(self.BILL_ID, policy_area="Health")
+        self._run()
+        self.assertEqual(self._run(model="new-model", keep_models=("test-model",))["ok"], 1)
 
     def test_bill_saved_at_the_old_cap_is_redone_once(self):
         self._run()
