@@ -8,6 +8,7 @@ from __future__ import annotations
 import fcntl
 import importlib.util
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -51,6 +52,22 @@ def _field(obj, name):
     return getattr(obj, name, None)
 
 
+def draft_num_predict() -> int | None:
+    """Tokens an MTP model drafts ahead per step (OLLAMA_DRAFT_NUM_PREDICT).
+
+    Off (0) unless set: with llama.cpp on Apple silicon, checking rejected
+    drafts costs more than it saves (qwen3.6:27b wrote 7.5-10 tokens/s with
+    its default of 3, about 12 with 0). Ollama's MLX engine may gain from
+    drafting, so "default" leaves the model's own setting in place.
+    """
+    value = (os.getenv("OLLAMA_DRAFT_NUM_PREDICT") or "0").strip().lower()
+    if value == "default":
+        return None
+    if not value.isdigit():
+        raise RuntimeError(f'OLLAMA_DRAFT_NUM_PREDICT must be a whole number or "default", not {value!r}.')
+    return int(value)
+
+
 def make_chat_fn(
     model: str,
     host: str,
@@ -60,6 +77,7 @@ def make_chat_fn(
     think: bool = False,
     client=None,
     timeout_env: str | None = None,
+    on_response=None,
 ):
     """chat_fn(messages, schema) -> JSON string.
 
@@ -69,19 +87,35 @@ def make_chat_fn(
     parse) is retried once with double the output budget (that does not reload
     the model; only a num_ctx change does, so num_ctx is fixed). A retry that is
     still truncated raises TruncatedOutputError.
+    timeout covers a num_predict answer; the retry's grows with its budget, so
+    a slow model can use the extra tokens instead of always timing out.
     timeout_env names the worker's timeout setting in the timeout error.
+    on_response(response) sees every raw answer (the lab reads its timings).
     """
-    if client is None:
-        client = make_ollama_client(host, timeout)
+    fixed_client = client
+    clients = {} if client is not None else {timeout: make_ollama_client(host, timeout)}
     state = {"think": think}
     setting = f" (or {timeout_env})" if timeout_env else ""
+    draft = draft_num_predict()
+
+    def client_for(seconds):
+        if fixed_client is not None:
+            return fixed_client
+        if seconds not in clients:
+            clients[seconds] = make_ollama_client(host, seconds)
+        return clients[seconds]
 
     def call(messages, format_schema, temperature, budget):
+        seconds = timeout * max(1.0, budget / num_predict)
+        client = client_for(seconds)
+        options = {"temperature": temperature, "num_ctx": num_ctx, "num_predict": budget}
+        if draft is not None:
+            options["draft_num_predict"] = draft
         kwargs = dict(
             model=model,
             messages=messages,
             format=format_schema,
-            options={"temperature": temperature, "num_ctx": num_ctx, "num_predict": budget},
+            options=options,
             keep_alive="30m",
         )
         if state["think"] is not None:
@@ -90,7 +124,7 @@ def make_chat_fn(
             return client.chat(**kwargs)
         except httpx.TimeoutException as exc:
             raise TimeoutError(
-                f"Ollama did not answer within {timeout:.0f}s; raise --timeout"
+                f"Ollama did not answer within {seconds:.0f}s; raise --timeout"
                 f"{setting} for slower models or --think"
             ) from exc
         except Exception as exc:
@@ -112,6 +146,8 @@ def make_chat_fn(
             ((0, num_predict), (0.2, retry_budget)), start=1
         ):
             response = call(messages, format_schema, temperature, budget)
+            if on_response is not None:
+                on_response(response)
             message = _field(response, "message")
             content = _field(message, "content") if message is not None else None
             if content and content.strip():

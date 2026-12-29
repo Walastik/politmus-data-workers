@@ -7,6 +7,8 @@ classifier, the stated-positions extractor, and accountability scoring.
     lab.py grade     embed new target names, review the fixture officials' name pairs, rescore
     lab.py all       bills, positions, grade, then report
     lab.py report    snapshot what is in the database now and diff it with the last run
+    lab.py compare --model A --model B
+                     run the fixture through each model side by side; writes nothing to the database
 
 The fixture and run snapshots live in LAB_DIR (default ~/politmus-lab), not in
 the repo. Arguments after "--" go to the workers, e.g.
@@ -21,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -530,6 +533,237 @@ def report(fixture: dict) -> int:
     return 0
 
 
+# -- compare models ----------------------------------------------------------
+
+
+def load_compare_inputs(fixture: dict, pages_per_official: int) -> dict:
+    """Everything the models read, copied out in one read-only transaction."""
+    from models import Bill, Official, OfficialSourcePage
+    from official_positions import OfficialSnapshot
+    from services.bill_classification import BillSnapshot
+    from services.official_positions import SourceText, target_vocabulary
+
+    session = SessionLocal()
+    try:
+        session.execute(text("SET TRANSACTION READ ONLY"))
+        bills = [
+            BillSnapshot.of(bill)
+            for bill in (session.get(Bill, b["id"]) for b in fixture["bills"])
+            if bill is not None and bill.summary
+        ]
+        officials = []
+        for entry in fixture["officials"]:
+            official = session.get(Official, entry["id"])
+            if official is None:
+                continue
+            pages = (
+                session.query(OfficialSourcePage)
+                .filter(OfficialSourcePage.official_id == official.id, OfficialSourcePage.is_current.is_(True))
+                .order_by(OfficialSourcePage.url)
+                .all()
+            )
+            # The longest pages hold the most positions; the url breaks ties
+            # so every run reads the same ones.
+            pages = sorted((p for p in pages if p.text), key=lambda p: (-len(p.text), p.url))
+            if pages_per_official > 0:
+                pages = pages[:pages_per_official]
+            officials.append((OfficialSnapshot.of(official), [SourceText(p.url, p.text, p.id, p.title) for p in pages]))
+        return {"bills": bills, "officials": officials, "vocabulary": target_vocabulary(session)}
+    finally:
+        session.rollback()
+        session.close()
+
+
+class CallTimer:
+    """Adds up the token counts and times Ollama reports for each answer."""
+
+    def __init__(self):
+        self.calls = self.prompt_tokens = self.output_tokens = 0
+        self.output_seconds = 0.0
+
+    def __call__(self, response) -> None:
+        read = response.get if isinstance(response, dict) else lambda name: getattr(response, name, None)
+        self.calls += 1
+        self.prompt_tokens += read("prompt_eval_count") or 0
+        self.output_tokens += read("eval_count") or 0
+        self.output_seconds += (read("eval_duration") or 0) / 1e9
+
+    def totals(self) -> dict:
+        speed = self.output_tokens / self.output_seconds if self.output_seconds else None
+        return {
+            "calls": self.calls,
+            "prompt_tokens": self.prompt_tokens,
+            "output_tokens": self.output_tokens,
+            "tokens_per_second": round(speed, 1) if speed else None,
+        }
+
+
+def run_model(model: str, inputs: dict, bill_prompts, position_prompts, make_chat, concurrency: int, log=print) -> dict:
+    """One model's answers for every input. A failed item is recorded, not raised."""
+    from services.bill_classification import classify_bill, summary_text
+    from official_positions import extract_positions
+
+    timer = CallTimer()
+    chat_fn = make_chat(model, timer)
+    result = {"model": model, "bills": {}, "officials": {}}
+
+    def attempt(label, work):
+        started = time.monotonic()
+        try:
+            item = work()
+        except Exception as exc:
+            item = {"error": f"{type(exc).__name__}: {exc}"}
+        item["seconds"] = round(time.monotonic() - started, 1)
+        log(f"  {label}: {item.get('error') or 'ok'} ({item['seconds']}s)")
+        return item
+
+    for bill in inputs["bills"]:
+        def classify():
+            answer = classify_bill(
+                bill, summary_text(bill.summary), prompt=bill_prompts.system,
+                summary_prompt=bill_prompts.summary, chat_fn=chat_fn, concurrency=concurrency,
+            )
+            return {
+                "tldr": answer.tldr,
+                "eli5": answer.eli5,
+                "rejected": sum(answer.rejected.values()),
+                "items": {
+                    f"{i.target} / {i.mechanism}": {"direction": i.direction, "quote": i.citation}
+                    for i in answer.intents
+                },
+            }
+
+        result["bills"][bill.id] = {"title": bill.title, **attempt(bill.id, classify)}
+
+    for official, sources in inputs["officials"]:
+        def extract():
+            positions, _, rejected = extract_positions(
+                official, sources, prompt=position_prompts.positions, chat_fn=chat_fn,
+                vocabulary=inputs["vocabulary"], concurrency=concurrency,
+            )
+            return {
+                "rejected": sum(rejected.values()),
+                "items": {
+                    f"{p.position.target_name} / {p.position.mechanism}": {
+                        "direction": p.direction, "quote": p.position.evidence_quote,
+                    }
+                    for p in positions
+                },
+            }
+
+        result["officials"][official.id] = {"title": official.name, **attempt(official.name or official.id, extract)}
+
+    result["totals"] = timer.totals()
+    return result
+
+
+def summarize_model(result: dict) -> dict:
+    rows = [*result["bills"].values(), *result["officials"].values()]
+    kept = sum(len(r.get("items", {})) for r in rows)
+    rejected = sum(r.get("rejected", 0) for r in rows)
+    return {
+        "failed": sum("error" in r for r in rows),
+        "seconds": round(sum(r["seconds"] for r in rows)),
+        "kept": kept,
+        "rejected": rejected,
+        "rejected_pct": round(100 * rejected / (kept + rejected), 1) if kept + rejected else 0.0,
+        **result["totals"],
+    }
+
+
+OPPOSITE = {("increase", "decrease"), ("decrease", "increase")}
+
+
+def render_comparison(results: list[dict]) -> str:
+    """Markdown: a table of totals, then each bill and official side by side.
+    The first model is the baseline the others are compared with."""
+    base = results[0]
+    out = ["# Model comparison", ""]
+    out.append("| Model | Time | Output tokens/s | Failed | Kept | Rejected | Same label as baseline | Opposite direction |")
+    out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+    for result in results:
+        total = summarize_model(result)
+        shared = opposite = 0
+        for group in ("bills", "officials"):
+            for key, row in result[group].items():
+                before = base[group].get(key, {}).get("items", {})
+                for label, item in row.get("items", {}).items():
+                    if label in before:
+                        shared += 1
+                        opposite += (before[label]["direction"], item["direction"]) in OPPOSITE
+        versus = ("baseline", "") if result is base else (str(shared), str(opposite))
+        out.append(
+            f"| {result['model']} | {total['seconds']}s | {total['tokens_per_second'] or '-'} | {total['failed']} "
+            f"| {total['kept']} | {total['rejected']} ({total['rejected_pct']}%) | {versus[0]} | {versus[1]} |"
+        )
+    out += [
+        "",
+        "Rejected: the quote is not in the source text, or the target is a bill name. "
+        "Models name targets differently, so read the lists below before trusting the label counts.",
+    ]
+    for group, heading in (("bills", "Bills"), ("officials", "Officials")):
+        out += ["", f"## {heading}"]
+        for key in base[group]:
+            out += ["", f"### {key}: {base[group][key]['title']}"]
+            for result in results:
+                row = result[group][key]
+                out += ["", f"**{result['model']}** ({row['seconds']}s)", ""]
+                if "error" in row:
+                    out.append(f"- FAILED: {row['error']}")
+                    continue
+                if group == "bills":
+                    out += [f"- TL;DR: {row['tldr']}", f"- ELI5: {row['eli5']}"]
+                for label, item in sorted(row["items"].items()):
+                    out.append(f"- {label}: {item['direction']}. \"{item['quote']}\"")
+                if not row["items"]:
+                    out.append("- (nothing extracted)")
+    return "\n".join(out) + "\n"
+
+
+def compare(fixture: dict, args) -> int:
+    import bill_classifier
+    import official_positions
+    from services import llm_runtime
+
+    models = list(dict.fromkeys(args.model))
+    if len(models) < 2:
+        sys.exit("compare needs at least two different --model values; the first is the baseline.")
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+    bill_prompts = bill_classifier.load_local_prompts()
+    position_prompts = official_positions.load_local_prompts()
+
+    def make_chat(model, timer):
+        return llm_runtime.make_chat_fn(
+            model, host, args.timeout, bill_classifier.DEFAULT_NUM_CTX,
+            bill_classifier.DEFAULT_NUM_PREDICT, on_response=timer,
+        )
+
+    # Hold both workers' locks: a scheduled pass sharing the GPU would skew the times.
+    with llm_runtime.run_lock(bill_classifier.LOCK_PATH, "bill classifier"), official_positions.run_lock():
+        inputs = load_compare_inputs(fixture, args.pages)
+        run_dir = RUNS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-compare"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        client = llm_runtime.make_ollama_client(host, args.timeout)
+        load_options = {"num_ctx": bill_classifier.DEFAULT_NUM_CTX}
+        if (draft := llm_runtime.draft_num_predict()) is not None:
+            load_options["draft_num_predict"] = draft
+        results = []
+        for model in models:
+            print(f"{model}", flush=True)
+            # Load it now, with the workers' settings, so no item's time includes a load.
+            client.generate(model=model, keep_alive="30m", options=load_options)
+            try:
+                results.append(run_model(model, inputs, bill_prompts, position_prompts, make_chat, args.concurrency))
+            finally:
+                client.generate(model=model, keep_alive=0)  # free the memory for the next model
+            # Saved after each model, so stopping early keeps what finished.
+            (run_dir / "comparison.json").write_text(json.dumps(results, indent=2) + "\n")
+            (run_dir / "comparison.md").write_text(render_comparison(results))
+    print("\n" + render_comparison(results).split("\n## ")[0])
+    print(f"Side by side: {run_dir / 'comparison.md'}")
+    return 0
+
+
 # -- main --------------------------------------------------------------------
 
 
@@ -547,11 +781,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--per-party", type=int, default=3, help="Officials per party (default 3).")
     for name in ("bills", "positions", "grade", "all", "report"):
         sub.add_parser(name)
+    c = sub.add_parser("compare", help="Run the fixture through several models without writing to the database.")
+    c.add_argument("--model", action="append", required=True, help="Ollama model; repeat it. The first is the baseline.")
+    c.add_argument("--pages", type=int, default=2, help="Longest stored pages to read per official (default 2, 0 = all).")
+    c.add_argument("--concurrency", type=int, default=1, help="Parallel model calls per item (default 1).")
+    c.add_argument("--timeout", type=float, default=900, help="Seconds to wait for one answer (default 900).")
     args = parser.parse_args(argv)
 
     if args.command == "pick":
         return pick(args)
     fixture = load_fixture()
+    if args.command == "compare":
+        return compare(fixture, args)
     if args.command in ("bills", "all"):
         run_bills(fixture, extra)
     if args.command in ("positions", "all"):
