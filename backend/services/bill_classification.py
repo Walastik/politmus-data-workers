@@ -28,6 +28,7 @@ from services.bill_effects import (
     BillEffectsOutput,
     Direction,
     ExtractedEffect,
+    LABEL_RULES,
     LEGAL_FORCE_DEFINITIONS,
     LegalForce,
     Magnitude,
@@ -56,6 +57,8 @@ MAX_INTENTS = 200
 # Most intents listed in the TLDR/ELI5 call for a long bill, so the list fits
 # the context window beside the summary's opening.
 MAX_SUMMARY_INTENTS = 60
+# Long enough to keep a trailing condition ("... in order to receive the match").
+LISTED_CITATION_CHARS = 400
 # The cap before "intents_cut" was recorded. It kept the earliest of equally
 # strong intents, so a bill saved with exactly this many may have lost its end.
 OLD_MAX_INTENTS = 60
@@ -66,6 +69,7 @@ SOURCE_CRS_SUMMARY = "crs_summary"
 
 REJECT_CITATION = "citation not in summary"
 REJECT_BILL_TARGET = "bill name as target"
+REJECT_ADMIN_FUNDING = "money to implement another provision"
 
 STATUS_OK = "ok"
 STATUS_INCOMPLETE = "incomplete"
@@ -384,6 +388,16 @@ _CITATION_RULE = (
     "is not in the text are discarded. Targets are policy nouns, never bill names."
 )
 _SUMMARY_RULE = f"tldr and eli5 are required and must each be at least {MIN_SUMMARY_CHARS} characters."
+# For long bills, where the model otherwise retells the opening of the summary.
+_COVERAGE_RULE = (
+    "Cover the high-magnitude intents from the whole list, not just the beginning of the bill. "
+    "Group related ones, and always name each health, food, or income program whose eligibility, "
+    "requirements, or funding changes. Where a label and its quoted sentence seem to disagree, "
+    "follow the sentence. If something is required only \"in order to receive\" money or another "
+    "benefit, say so (\"to get X, states must do Y\"); never call it a requirement or mandate on its "
+    "own. Do not add judgments the summary does not make. Keep the tldr to 3 sentences. Give an "
+    "age, date, or dollar amount only if it is in the text above, exactly as written there."
+)
 # In the user message, not the local prompts, so it applies whatever
 # llm_config.py says. The classic miss: "requires States to consider
 # implementing a standard" summarized as "requires States to implement".
@@ -408,7 +422,7 @@ def build_full_messages(prompt: str, bill: BillSnapshot, text: str) -> list[dict
     user = (
         f"Analyze this bill:\n{describe_bill(bill)}\n\n"
         f"Congressional Research Service (CRS) Summary:\n<summary>\n{text}\n</summary>\n\n"
-        f"{_SUMMARY_RULE} {_CITATION_RULE}\n\n{_LEGAL_FORCE_RULE}\nReturn JSON matching the schema."
+        f"{_SUMMARY_RULE} {_CITATION_RULE}\n\n{LABEL_RULES}\n\n{_LEGAL_FORCE_RULE}\nReturn JSON matching the schema."
     )
     return _messages(prompt, user)
 
@@ -426,9 +440,13 @@ def build_chunk_messages(
     user = (
         f"Analyze this bill:\n{describe_bill(bill)}\n\n{context}{where}.\n<summary>\n{chunk.text}\n</summary>\n\n"
         "Return only the policy intents found in this part; the TLDR and ELI5 are written "
-        f"separately. {_CITATION_RULE}\n\n{_LEGAL_FORCE_RULE}\nReturn JSON matching the schema."
+        f"separately. {_CITATION_RULE}\n\n{LABEL_RULES}\n\n{_LEGAL_FORCE_RULE}\nReturn JSON matching the schema."
     )
     return _messages(prompt, user)
+
+
+def _shorten(text: str, limit: int = LISTED_CITATION_CHARS) -> str:
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
 
 
 def build_summary_messages(
@@ -439,14 +457,18 @@ def build_summary_messages(
     *,
     retry: bool = False,
 ) -> list[dict[str, str]]:
+    # The label alone can be misread ("Oil and Gas Leasing / decrease"), so the
+    # major ones carry the sentence they came from.
     listing = "\n".join(
-        f"- {i.target} / {i.mechanism} / {i.direction} ({i.magnitude}, {i.legal_force})" for i in intents
+        f"- {i.target} / {i.mechanism} / {i.direction} ({i.magnitude}, {i.legal_force})"
+        + (f': "{_shorten(i.citation)}"' if i.magnitude == "high" else "")
+        for i in intents
     ) or "- (none found)"
     user = (
         f"Analyze this bill:\n{describe_bill(bill)}\n\n"
         f"Beginning of the CRS summary:\n<summary>\n{overview}\n</summary>\n\n"
         f"Policy intents found across the whole summary:\n{listing}\n\n"
-        f"Write the tldr and eli5 for the whole bill. {_SUMMARY_RULE}\n\n{_LEGAL_FORCE_RULE}\n"
+        f"Write the tldr and eli5 for the whole bill. {_SUMMARY_RULE} {_COVERAGE_RULE}\n\n{_LEGAL_FORCE_RULE}\n"
         "Return JSON matching the schema."
     )
     if retry:
@@ -485,18 +507,41 @@ def parse_summaries(data: dict) -> BillSummaries | None:
 
 # -- verification and merge --------------------------------------------------
 
+# CRS's stock sentence for an agency's own costs: "provides $15 million for
+# FY2026 for the CMS to implement these provisions". Labelled as funding, it
+# reads as more money for the program, even when the provisions cut it. Only
+# "implement/administer/enforce these ..." counts: "to carry out the program"
+# usually is the program's money.
+_ADMIN_FUNDING_RE = re.compile(
+    r"\bto (?:implement|administer|enforce) (?:these|this section's|the section's|such) "
+    r"(?:new )?(?:provisions?|requirements?|restrictions?|limits?|limitations?|changes?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_admin_funding(intent: BillIntent) -> bool:
+    """A funding intent whose only cited money is an agency's own costs."""
+    if intent.mechanism != "funding" or not _ADMIN_FUNDING_RE.search(intent.citation):
+        return False
+    rest = [s for s in re.split(r"(?<=[.;])\s+", intent.citation) if not _ADMIN_FUNDING_RE.search(s)]
+    return not re.search(r"\$|\bfund|\bappropriat|\bpayment|\bmatching rate", " ".join(rest), re.IGNORECASE)
+
 
 def verify_intents(intents: list[BillIntent], source_text: str) -> tuple[list[BillIntent], dict[str, int]]:
-    """Keep intents whose citation is in source_text and whose target is a
-    usable policy noun. Returns kept intents and rejection counts."""
+    """Keep intents whose citation is in source_text, whose target is a usable
+    policy noun, and that are not an agency's money to implement another
+    provision. Returns kept intents and rejection counts."""
     kept: list[BillIntent] = []
-    rejected = {REJECT_CITATION: 0, REJECT_BILL_TARGET: 0}
+    rejected = {REJECT_CITATION: 0, REJECT_BILL_TARGET: 0, REJECT_ADMIN_FUNDING: 0}
     for intent in intents:
         if not slugify_target(intent.target) or not quote_in_text(intent.citation, source_text):
             rejected[REJECT_CITATION] += 1
             continue
         if is_bill_name(intent.target):
             rejected[REJECT_BILL_TARGET] += 1
+            continue
+        if is_admin_funding(intent):
+            rejected[REJECT_ADMIN_FUNDING] += 1
             continue
         kept.append(intent.model_copy(update={
             "target": clean_target_name(intent.target),

@@ -38,6 +38,7 @@ from services.bill_classification import (
     DEFAULT_CHUNK_CHARS,
     INPUT_HASH_SQL,
     OLD_MAX_INTENTS,
+    REJECT_ADMIN_FUNDING,
     REJECT_BILL_TARGET,
     REJECT_CITATION,
     STATUS_FAILED,
@@ -318,6 +319,7 @@ def _empty_stats(model: str, dry_run: bool) -> dict:
         "chunks": 0,
         "rejected_citation": 0,
         "rejected_bill_target": 0,
+        "rejected_admin_funding": 0,
         "dry_run": dry_run,
         "model": model,
         "prompt": None,
@@ -502,6 +504,7 @@ def _process_bill(
     stats["chunks"] += result.chunks
     stats["rejected_citation"] += result.rejected.get(REJECT_CITATION, 0)
     stats["rejected_bill_target"] += result.rejected.get(REJECT_BILL_TARGET, 0)
+    stats["rejected_admin_funding"] += result.rejected.get(REJECT_ADMIN_FUNDING, 0)
     reasons = ", ".join(f"{n} {reason}" for reason, n in result.rejected.items() if n) or "none"
     log(f"  [TL;DR] {result.tldr}")
     log(f"  [ELI5]  {result.eli5}")
@@ -696,6 +699,7 @@ def print_stats(stats: dict) -> None:
     print(f"  Chunks sent to model:  {stats['chunks']}")
     print(f"  Rejected (citation):   {stats['rejected_citation']}")
     print(f"  Rejected (bill name):  {stats['rejected_bill_target']}")
+    print(f"  Rejected (admin cost): {stats['rejected_admin_funding']}")
     print(f"  Model:                 {stats['model']}")
     print(f"  Prompt:                {stats['prompt'] or 'none'}")
     if stats.get("dry_run"):
