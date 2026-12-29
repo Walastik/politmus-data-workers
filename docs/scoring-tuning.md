@@ -72,6 +72,16 @@ file, so save a copy first if you've edited it by hand.
    ./scripts/lab.sh positions -- --model gemma3:27b --timeout 1800
    ```
 
+   To try a different model, start with `compare`. It writes nothing to the
+   database, so the stored bills and positions stay on the current model:
+
+   ```bash
+   ./scripts/lab.sh compare --model qwen3.6:27b --model qwen3.8:27b
+   ```
+
+   Setting a new model in `.env` makes every bill and official due again, so
+   compare first.
+
 3. **Read the diff.** Each run prints what changed since the previous run and
    saves it under `~/politmus-lab/runs/<time>/`:
    - `diff.txt`: effects and positions added, removed, or relabelled, and

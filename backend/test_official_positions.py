@@ -680,6 +680,47 @@ class ChatFnTests(unittest.TestCase):
         self.assertIn("within 900s", str(ctx.exception))
         self.assertIn("--timeout", str(ctx.exception))
 
+    def test_drafting_is_off_unless_configured(self):
+        for value, expected in ((None, 0), ("4", 4), ("default", None)):
+            env = {} if value is None else {"OLLAMA_DRAFT_NUM_PREDICT": value}
+            with self.subTest(value=value), mock.patch.dict(os.environ, env):
+                if value is None:
+                    os.environ.pop("OLLAMA_DRAFT_NUM_PREDICT", None)
+                client = FakeOllamaClient([ollama_response('{"positions": []}')])
+                self.make(client)([], {})
+                self.assertEqual(client.calls[0]["options"].get("draft_num_predict"), expected)
+
+    def test_a_bad_drafting_setting_is_named(self):
+        with mock.patch.dict(os.environ, {"OLLAMA_DRAFT_NUM_PREDICT": "off"}):
+            with self.assertRaisesRegex(RuntimeError, "OLLAMA_DRAFT_NUM_PREDICT"):
+                self.make(FakeOllamaClient([]))
+
+    def test_retry_timeout_grows_with_its_budget(self):
+        import httpx
+        from official_positions import make_chat_fn
+
+        made = []
+
+        class Client:
+            def __init__(self, seconds):
+                self.seconds = seconds
+
+            def chat(self, **kwargs):
+                if self.seconds > 900:
+                    raise httpx.ReadTimeout("timed out")
+                return ollama_response('{"positions": [', done_reason="length", eval_count=100)
+
+        def make_client(host, seconds):
+            made.append(seconds)
+            return Client(seconds)
+
+        with mock.patch("services.llm_runtime.make_ollama_client", make_client):
+            chat_fn = make_chat_fn("m", "h", 900, num_ctx=16384, num_predict=100)
+            with self.assertRaises(TimeoutError) as ctx:
+                chat_fn([], {})
+        self.assertEqual(made, [900, 1800])
+        self.assertIn("within 1800s", str(ctx.exception))
+
     def test_retry_budget_stays_inside_the_context_window(self):
         from official_positions import make_chat_fn
 

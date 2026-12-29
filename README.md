@@ -223,7 +223,9 @@ Other options: `--limit` (default 0 = all due), `--force`, `--existing-only`, `-
 caffeinate -i ./scripts/run_classifier.sh --limit 0 2>&1 | tee -a ~/bill_classifier.log
 ```
 
-On the Mac Mini, set `OLLAMA_NUM_PARALLEL=2` for Ollama to match `--concurrency`, and check `ollama list` shows the model tag.
+On the Mac Mini, set `OLLAMA_NUM_PARALLEL=2` for Ollama to match `--concurrency`, and check `ollama list` shows the model tag. Qwen 3.5 to 3.8 and Nemotron need Ollama 0.40.15 or later for this: older versions run them one request at a time whatever the setting.
+
+`OLLAMA_DRAFT_NUM_PREDICT` (default 0, in `.env`) is how many tokens a model with multi-token prediction drafts ahead. Off is faster with llama.cpp on Apple silicon: `qwen3.6:27b` wrote 7.5 to 10 tokens a second with the model's own setting and about 12 with 0 (Ollama 0.33.3). Ollama 0.40 and later can run the model on MLX, where drafting may help: set it to `default` to use the model's own setting, and compare. Changing it does not make bills or officials due again.
 
 **Legal force.** Each intent also has a `legal_force` (`binding`, `conditional`, `advisory`, `expresses_view`), and the request tells the model to keep it in the TLDR and ELI5, so a bill that "requires states to consider" a standard is not summarized as one that requires the standard. That rule is in the request (`services/bill_classification.py`), not the local prompts. Scoring leaves advisory and sense-of-Congress provisions out (`non_binding_provision`).
 
@@ -266,7 +268,7 @@ Other options: `--force`, `--max-age-days`, `--concurrency`, `--chunk-chars`, `-
 
 **Choosing a model.** Changing `--model` (or `OFFICIAL_POSITIONS_MODEL`) changes the extractor version, so compare models with `--dry-run` on the same official before switching: `python official_positions.py --official-id O000172 --dry-run --model <tag>`. Count positions whose `official_direction`, mechanism, or target is wrong, and note the time per official.
 
-On the Mac Mini, set `OLLAMA_NUM_PARALLEL=2` for Ollama to match `--concurrency`.
+On the Mac Mini, set `OLLAMA_NUM_PARALLEL=2` for Ollama to match `--concurrency` (needs Ollama 0.40.15 or later, see the bill classifier above).
 
 **Full backfill, back to back.** `--limit 0` processes everyone due in one run. Each official is saved as soon as it finishes, so you can stop with Ctrl+C at any time and re-run to pick up where it left off; the progress line shows elapsed time and an estimate of what is left. Keep the Mac awake and keep a log:
 
@@ -360,7 +362,10 @@ A fast loop for tuning the bill prompt, the positions prompt, and scoring on a s
 ./scripts/lab.sh grade            # regrade only, report
 ./scripts/lab.sh all              # bills, positions, grade, report
 ./scripts/lab.sh positions -- --model gemma3:27b   # arguments after -- go to the worker
+./scripts/lab.sh compare --model qwen3.6:27b --model qwen3.8:27b   # two or more models side by side, writes nothing to the database
 ```
+
+`compare` reads the fixture bills and each fixture official's longest stored pages (`--pages`, default 2), runs them through every model, and saves `comparison.md` under `~/politmus-lab/runs/<time>-compare/`: speed, failures, rejected quotes, labels that point the opposite way from the first model, and every answer side by side. It holds both workers' locks, so a scheduled pass skips those steps until it finishes.
 
 Each report is saved under `~/politmus-lab/runs/<time>/` (`report.md`, `snapshot.json`, `diff.txt`, set `LAB_DIR` to move it) with the git commit and a hash of each local prompt file, and prints what changed since the previous run: effects and positions added, removed, or relabelled, and score and match changes. `positions` takes the same lock as a full positions run, so stop a full run first.
 
