@@ -325,9 +325,15 @@ def _normalize(matrix):
     return matrix / norms
 
 
+def worker_review_model(worker_model: str) -> str:
+    """TARGET_REVIEW_MODEL, or the worker's own model (already loaded). Set it
+    when bills and positions use different models, so one model does every review."""
+    return os.getenv("TARGET_REVIEW_MODEL") or worker_model
+
+
 def make_matcher(host: str, model: str | None = None, *, review_model: str | None = None) -> TargetMatcher:
-    """review_model is the chat model that reviews pairs (the worker's own
-    model, already loaded); None skips reviews."""
+    """review_model is the chat model that reviews pairs; None skips reviews.
+    Workers pass worker_review_model(their own model)."""
     model = model or DEFAULT_EMBED_MODEL
     review_fn = make_review_fn(review_model, host) if review_model else None
     return TargetMatcher(make_embed_fn(model, host), model, review_fn=review_fn)

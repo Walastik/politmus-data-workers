@@ -41,7 +41,7 @@ from services.candidate_races import (
     CANDIDATE_DETAIL_MIN_RECEIPTS, CANDIDATE_LEVEL, campaign_records, current_cycle,
     general_election_date,
 )
-from services.target_matching import make_matcher, try_refresh
+from services.target_matching import make_matcher, try_refresh, worker_review_model
 from services.llm_runtime import TruncatedOutputError, load_local_module, required_strings
 from services.official_positions import (
     DEFAULT_CHUNK_CHARS,
@@ -518,7 +518,7 @@ def run_positions(
 
         if chat_fn is None and not crawl_only:
             if matcher is None and not dry_run:
-                matcher = make_matcher(host or DEFAULT_HOST, review_model=model_name)
+                matcher = make_matcher(host or DEFAULT_HOST, review_model=worker_review_model(model_name))
             chat_fn = make_chat_fn(
                 model_name,
                 host or DEFAULT_HOST,

@@ -51,13 +51,15 @@ main() {
 
     # Parallel model calls per bill or official; match OLLAMA_NUM_PARALLEL.
     local parallel="${CYCLE_CONCURRENCY:-2}"
+    # Qwen4 on Ollama's MLX engine can mix up parallel requests (ollama#20402).
+    local bill_parallel="${CYCLE_BILL_CONCURRENCY:-$parallel}"
 
     step update update_code
     if ! "$python" mac_mini_report.py preflight > /dev/null 2>&1; then
         restart_db_proxy
     fi
     step preflight "$python" mac_mini_report.py preflight || exit 1
-    step classifier "$python" bill_classifier.py --limit "${CYCLE_BILL_LIMIT:-60}" --concurrency "$parallel"
+    step classifier "$python" bill_classifier.py --limit "${CYCLE_BILL_LIMIT:-60}" --concurrency "$bill_parallel"
     step debate "$python" debate_worker.py --limit "${CYCLE_DEBATE_LIMIT:-30}"
     step positions "$python" official_positions.py --limit "${CYCLE_OFFICIAL_LIMIT:-25}" --concurrency "$parallel"
     step candidates "$python" official_positions.py --level candidate --limit "${CYCLE_CANDIDATE_LIMIT:-25}" --concurrency "$parallel"

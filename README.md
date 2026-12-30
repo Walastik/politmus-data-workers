@@ -206,7 +206,22 @@ Writes the TLDR, ELI5 and policy intents shown in the bill drawer (`bills.classi
 
 **State and re-runs.** Each bill records `classification_status` (`ok`, `incomplete`, `failed`, `no_summary`), `classification_version` (schema version + hash of the local prompts + model), `classification_input_hash` (title, policy area and summary; status and latest action are left out so a bill moving through Congress is not re-classified at every step), `classification_attempts`, `classification_error`, `classification_attempted_at` and `classified_at`. A bill is due when it has never been classified, its stored metadata lacks a TLDR/ELI5/intents list (older runs saved those), the version changed (new prompt, model or schema), its summary/title/policy area changed, it was saved with exactly 60 intents under the old limit (redone once), or a failed/incomplete attempt is past its backoff (6 hours × attempts; after 5 attempts only every `--max-age-days`, default 30). Otherwise it is skipped without calling the model. Order: never-classified bills first, then re-runs, then retries; within each, voted bills (newest vote first), then newest introduced. Bills without a CRS summary are marked `no_summary` without a model call; they become due when `congress_client.py enrich` fills in a summary. A lock file stops overlapping runs.
 
-Switching the model (or editing a prompt) changes the version, so every classified bill is redone over the following runs; existing metadata stays visible until each bill is redone.
+Editing a prompt changes the version, so every classified bill is redone over the following runs; existing metadata stays visible until each bill is redone. Switching the model does the same unless the old one is listed in `BILL_CLASSIFIER_KEEP_MODELS`.
+
+**Switching models gradually.** With the old model in `BILL_CLASSIFIER_KEEP_MODELS` (comma separated), its results stand. The new model takes new bills, changed bills and retries first. With whatever is left of each run's `--limit`, it then redoes the bills where a wrong label matters most: health and tax bills, any bill with a tax label, and any that labels a benefit program's rules by the program's name alone. Everything else keeps its result until the bill changes. `--report` shows how many are left to redo. On the Mac Mini, in `.env`:
+
+```bash
+BILL_CLASSIFIER_MODEL=qwen4:35b-a3b
+BILL_CLASSIFIER_KEEP_MODELS=qwen3.6:27b
+DEBATE_MODEL=qwen3.6:27b
+TARGET_REVIEW_MODEL=qwen3.6:27b
+CYCLE_BILL_CONCURRENCY=1
+OLLAMA_DRAFT_NUM_PREDICT=default
+```
+
+`DEBATE_MODEL` otherwise follows `BILL_CLASSIFIER_MODEL`, which would redo every debate. `TARGET_REVIEW_MODEL` keeps one model reviewing name matches for both workers. `CYCLE_BILL_CONCURRENCY=1` is for Qwen4, which can mix up parallel requests on Ollama's MLX engine (ollama#20402). Put nothing after the number on a `CYCLE_` line, not even a comment, or the line is ignored.
+
+`OFFICIAL_POSITIONS_MODEL` is separate and has no such setting: changing it makes every official due. To undo a switch, swap the two bill models, so bills the new model already did also stand (apart from the tax and health ones).
 
 ```bash
 python scripts/classify_bills.py --report                              # counts by status, bills without a summary, what is due
@@ -379,7 +394,7 @@ The Mac Mini runs the local-LLM workers on its own every 6 hours (01:30, 07:30, 
 3. `bill_classifier.py --limit 60`, `debate_worker.py --limit 30`, `official_positions.py --limit 25`, `official_positions.py --level candidate --limit 25`.
 4. `match_targets.py` and `score_officials.py`, catching anything the workers' own matching and rescoring missed.
 
-Only due items are picked up, so a pass with nothing new is quick. A failed step is logged and the pass goes on; failed bills and officials retry on their own with backoff. Batch sizes come from `CYCLE_BILL_LIMIT`, `CYCLE_DEBATE_LIMIT`, `CYCLE_OFFICIAL_LIMIT` and `CYCLE_CANDIDATE_LIMIT` in `.env`, and parallel model calls from `CYCLE_CONCURRENCY`. A pass still running when the next is due makes the new one skip (one lock for the whole pass, plus each worker's own lock, so a manual or `lab.sh` run makes that step skip too).
+Only due items are picked up, so a pass with nothing new is quick. A failed step is logged and the pass goes on; failed bills and officials retry on their own with backoff. Batch sizes come from `CYCLE_BILL_LIMIT`, `CYCLE_DEBATE_LIMIT`, `CYCLE_OFFICIAL_LIMIT` and `CYCLE_CANDIDATE_LIMIT` in `.env`, and parallel model calls from `CYCLE_CONCURRENCY` (`CYCLE_BILL_CONCURRENCY` for bills only). A pass still running when the next is due makes the new one skip (one lock for the whole pass, plus each worker's own lock, so a manual or `lab.sh` run makes that step skip too).
 
 **Daily report.** At 07:00, `scripts/mac_mini_report.sh write --push` turns the last 24 hours of passes into Markdown and commits it to the `mac-mini-reports` branch (`latest.md`, plus `reports/<date>.md`); that branch is never merged. It has a status line (healthy, degraded, or nothing ran), what each step processed, how many bills, officials and candidates are still due compared with the last report, errors grouped by cause with the command that fixes them (for example a `--timeout 3600` retry loop with the ids filled in, or `ollama pull <tag>`), and the machine's disk, Ollama, commit and prompt hashes. **No report for a day means the Mini or its schedule is down.** A report that fails to push stays in `~/Library/Logs/politmus/reports/` and goes out with the next one. Logs older than 7 days are deleted.
 

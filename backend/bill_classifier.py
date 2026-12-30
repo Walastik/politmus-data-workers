@@ -9,8 +9,9 @@ save bills.classification_metadata plus the matching bill_effects rows.
 Idempotent: a bill is re-run only when its summary/title/policy area, the
 local prompt, the schema version, or the model change, when its last run
 failed or came back without a TLDR/ELI5 (with backoff), or once when the old
-60-intent cap may have cut its list. Bills without a CRS
-summary are recorded as no_summary without calling the model.
+60-intent cap may have cut its list. Results from BILL_CLASSIFIER_KEEP_MODELS
+stand after a model change, except tax and health bills, which are redone last.
+Bills without a CRS summary are recorded as no_summary without calling the model.
 
 Entry point: scripts/classify_bills.py (./scripts/run_classifier.sh).
 """
@@ -28,7 +29,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
-from sqlalchemy import and_, case, func, literal_column, not_, or_
+from sqlalchemy import and_, case, cast, func, literal_column, not_, or_
+from sqlalchemy.dialects.postgresql import JSONPATH
 
 from database import SessionLocal
 from init_db import ensure_schema
@@ -49,10 +51,11 @@ from services.bill_classification import (
     IncompleteSummaries,
     classifier_version,
     classify_bill,
+    model_from_version,
     summary_text,
 )
 from services.accountability import try_rescore
-from services.target_matching import make_matcher, try_refresh
+from services.target_matching import make_matcher, try_refresh, worker_review_model
 from services.bill_effects import persist_bill_effects
 from services.llm_runtime import load_local_module, required_strings
 
@@ -60,6 +63,9 @@ load_dotenv()
 
 FALLBACK_MODEL = "qwen3.6:27b"
 DEFAULT_MODEL = os.getenv("BILL_CLASSIFIER_MODEL") or os.getenv("OLLAMA_MODEL") or FALLBACK_MODEL
+# Earlier models whose saved results stand after BILL_CLASSIFIER_MODEL changes
+# (comma separated). Without it, a new model makes every bill due at once.
+KEEP_MODELS = tuple(m.strip() for m in (os.getenv("BILL_CLASSIFIER_KEEP_MODELS") or "").split(",") if m.strip())
 DEFAULT_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 # Not OLLAMA_TIMEOUT_SECONDS (180s): a dense 27B model needs ~2 minutes per
 # 10k-character chunk with two requests in parallel.
@@ -131,10 +137,34 @@ class BillState:
     voted_date: date | None = None
     introduced_date: date | None = None
     hit_old_cap: bool = False
+    # Tax or health labels, where the earlier model and rules made the mistakes
+    # that turn a vote around (see REDO_AFTER_SWITCH).
+    redo_after_switch: bool = False
 
     @property
     def never_attempted(self) -> bool:
         return not self.has_metadata and self.status in (None, STATUS_NO_SUMMARY)
+
+
+def is_kept(state: BillState, version: str, keep_models: tuple[str, ...]) -> bool:
+    """Whether a result differs from version only by a model in keep_models."""
+    model = model_from_version(state.version)
+    if model is None or model not in keep_models or state.version == version:
+        return False
+    return state.version.split("|", 2)[:2] == version.split("|", 2)[:2]
+
+
+def is_redo(state: BillState, version: str, keep_models: tuple[str, ...]) -> bool:
+    """Due only because a kept result is a tax or health bill. These wait for
+    everything else, so a switch never holds up new or changed bills."""
+    return (
+        is_kept(state, version, keep_models)
+        and state.redo_after_switch
+        and state.metadata_complete
+        and state.status not in RETRY_STATUSES
+        and not state.hit_old_cap
+        and state.input_hash == state.current_hash
+    )
 
 
 def is_due(
@@ -142,6 +172,7 @@ def is_due(
     *,
     now: datetime,
     version: str,
+    keep_models: tuple[str, ...] = (),
     max_age_days: float = DEFAULT_MAX_AGE_DAYS,
     force: bool = False,
 ) -> bool:
@@ -163,7 +194,9 @@ def is_due(
         return last <= now - timedelta(hours=FAILED_BACKOFF_HOURS * max(1, state.attempts))
     if not state.has_metadata or not state.metadata_complete:
         return True
-    if state.version != version or state.hit_old_cap:
+    if state.hit_old_cap or is_redo(state, version, keep_models):
+        return True
+    if state.version != version and not is_kept(state, version, keep_models):
         return True
     return state.input_hash != state.current_hash
 
@@ -209,6 +242,20 @@ HIT_OLD_CAP = and_(
     ) == OLD_MAX_INTENTS,
     not_(Bill.classification_metadata.has_key("intents_cut")),
 )
+# What to redo when a model in BILL_CLASSIFIER_KEEP_MODELS is replaced: health
+# and tax bills, any bill with a tax label, and any that labels a benefit
+# program's rules by the program's name alone (see LABEL_RULES).
+REDO_AFTER_SWITCH = or_(
+    Bill.policy_area.in_(("Health", "Taxation")),
+    Bill.classification_metadata.path_exists(
+        cast(
+            '$.intents[*] ? (@.mechanism == "taxation" || (@.mechanism == "regulation" && @.target like_regex '
+            '"^(medicaid|medicare|snap|chip|food stamps|medicaid expansion|supplemental nutrition assistance program)( [(][a-z]+[)])?$" '
+            'flag "i"))',
+            JSONPATH,
+        )
+    ),
+)
 CURRENT_HASH = literal_column(INPUT_HASH_SQL)
 
 
@@ -227,6 +274,7 @@ def load_states(session, bill_ids: list[str] | None = None) -> list[BillState]:
         Bill.voted_date,
         Bill.introduced_date,
         func.coalesce(HIT_OLD_CAP, False),
+        func.coalesce(REDO_AFTER_SWITCH, False),
     )
     if bill_ids is not None:
         query = query.filter(Bill.id.in_(bill_ids))
@@ -245,6 +293,7 @@ def load_states(session, bill_ids: list[str] | None = None) -> list[BillState]:
             voted_date=row[10],
             introduced_date=row[11],
             hit_old_cap=bool(row[12]),
+            redo_after_switch=bool(row[13]),
         )
         for row in query.all()
     ]
@@ -260,6 +309,7 @@ def select_bills(
     existing_only: bool = False,
     only_incomplete: bool = False,
     max_age_days: float = DEFAULT_MAX_AGE_DAYS,
+    keep_models: tuple[str, ...] = (),
 ) -> tuple[list[BillState], int]:
     """Due bills with a summary, in processing order, and how many bills
     with a summary are not due (unchanged)."""
@@ -273,9 +323,9 @@ def select_bills(
         ]
     due = [
         s for s in candidates
-        if is_due(s, now=now, version=version, max_age_days=max_age_days, force=force)
+        if is_due(s, now=now, version=version, max_age_days=max_age_days, force=force, keep_models=keep_models)
     ]
-    due.sort(key=_sort_key)
+    due.sort(key=lambda s: (is_redo(s, version, keep_models), _sort_key(s)))
     unchanged = len(candidates) - len(due)
     if limit and limit > 0:
         due = due[:limit]
@@ -341,6 +391,7 @@ def run_classifier(
     chunk_chars: int = DEFAULT_CHUNK_CHARS,
     delay: float = 0.0,
     model: str | None = None,
+    keep_models: tuple[str, ...] = KEEP_MODELS,
     host: str | None = None,
     timeout: float | None = None,
     num_ctx: int = DEFAULT_NUM_CTX,
@@ -391,6 +442,7 @@ def run_classifier(
                 existing_only=existing_only,
                 only_incomplete=only_incomplete,
                 max_age_days=max_age_days,
+                keep_models=keep_models,
             )
         # Only reads since the last commit; end the transaction so no
         # connection is held while the model runs.
@@ -405,7 +457,7 @@ def run_classifier(
 
         if chat_fn is None:
             if matcher is None and not dry_run:
-                matcher = make_matcher(host or DEFAULT_HOST, review_model=model_name)
+                matcher = make_matcher(host or DEFAULT_HOST, review_model=worker_review_model(model_name))
             chat_fn = llm_runtime.make_chat_fn(
                 model_name,
                 host or DEFAULT_HOST,
@@ -576,7 +628,15 @@ def _failed(session, bill_id, status, exc, now, stats, dry_run, log, prefix=""):
 # -- report / show -----------------------------------------------------------
 
 
-def report(session_factory=None, *, prompts: Prompts | None = None, model: str | None = None, now_fn=utcnow, log=print) -> dict:
+def report(
+    session_factory=None,
+    *,
+    prompts: Prompts | None = None,
+    model: str | None = None,
+    keep_models: tuple[str, ...] = KEEP_MODELS,
+    now_fn=utcnow,
+    log=print,
+) -> dict:
     """Counts that answer "why wasn't every bill classified?"."""
     session = (session_factory or SessionLocal)()
     try:
@@ -618,7 +678,8 @@ def report(session_factory=None, *, prompts: Prompts | None = None, model: str |
         due = None
         if prompts is not None:
             version = classifier_version(prompts.for_version(), model or DEFAULT_MODEL)
-            due_states, _ = select_bills(load_states(session), version=version, now=now_fn())
+            due_states, _ = select_bills(load_states(session), version=version, now=now_fn(), keep_models=keep_models)
+            redo = sum(is_redo(s, version, keep_models) for s in due_states)
             due = (version, len(due_states))
     finally:
         session.close()
@@ -663,6 +724,8 @@ def report(session_factory=None, *, prompts: Prompts | None = None, model: str |
             log(f"    {n:>7,}  {version}")
     if due is not None:
         log(f"  Due now for {due[0]}: {due[1]:,}")
+        if keep_models:
+            log(f"    {redo:,} of them are tax or health bills to redo from {', '.join(keep_models)}, after the rest")
     return {"counts": counts, "by_level": by_level, "due": due[1] if due else None}
 
 
