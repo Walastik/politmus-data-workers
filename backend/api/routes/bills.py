@@ -20,6 +20,7 @@ from api.auth import get_current_user
 from database import get_db
 from models import Bill, BillAmendment, BillSource, Official, RollCall, Vote
 from services.bill_classification import model_from_version
+from services.bill_versions import amended_since_summary
 from services.vote_questions import VOTE_KIND_PASSAGE, vote_kind
 from clerk_backend_api.security.types import RequestState
 
@@ -299,6 +300,7 @@ def _bill_detail(
         ),
         policy_area=bill.policy_area,
         summary=bill.summary,
+        summary_version=bill.summary_version,
         introduced_date=bill.introduced_date,
         voted_date=bill.voted_date,
         days_to_vote=bill.days_to_vote,
@@ -490,5 +492,8 @@ def get_bill(bill_id: str, db: Session = Depends(get_db)):
         for row in sources
     ]
     detail.documents = bill.documents
+    detail.amended_since_summary = amended_since_summary(
+        bill.summary_version, bill.summary_version_date, bill.actions
+    )
     detail.debate = bill.debate_metadata
     return detail

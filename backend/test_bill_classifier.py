@@ -3,6 +3,7 @@ import os
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -28,6 +29,7 @@ from services.bill_classification import (
     REJECT_ADMIN_FUNDING,
     REJECT_BILL_TARGET,
     REJECT_CITATION,
+    BillChange,
     BillClassification,
     BillIntent,
     BillIntentsOnly,
@@ -35,6 +37,7 @@ from services.bill_classification import (
     BillSummaries,
     ClassificationResult,
     IncompleteSummaries,
+    VersionComparison,
     classifier_version,
     model_from_version,
     classify_bill,
@@ -501,6 +504,74 @@ class ClassifyLongBillTests(unittest.TestCase):
             classify_bill(BILL, self.text, prompt="P", chat_fn=model, chunk_chars=700)
 
 
+class VersionChangeTests(unittest.TestCase):
+    """What changed since the bill was introduced."""
+
+    TEXT = summary_text(SHORT_HTML)
+    MOVED = replace(BILL, introduced_summary="<p>This bill names a post office in Ohio.</p>")
+
+    @staticmethod
+    def comparison(**overrides):
+        return json.dumps({
+            "original_topics": ["Naming a post office."], "current_topics": ["Clean water funding", "FISA renewal"],
+            "same_subject": False, "added": [], "removed": [], **overrides,
+        })
+
+    def classify(self, bill, answer=None):
+        prompts = []
+
+        def chat(messages, schema):
+            prompts.append(messages[-1]["content"])
+            if "same_subject" in schema["properties"]:
+                return answer
+            return full_json(intent())
+
+        return classify_bill(bill, self.TEXT, prompt="P", chat_fn=chat), prompts
+
+    def test_a_replaced_bill_is_explained_in_the_summaries(self):
+        result, prompts = self.classify(self.MOVED, self.comparison())
+        self.assertEqual(result.change.kind, "replaced")
+        self.assertEqual(
+            result.change.note,
+            "As introduced: Naming a post office. Now: Clean water funding; FISA renewal.",
+        )
+        self.assertIn("names a post office", prompts[0])
+        self.assertIn(result.change.note, prompts[1])
+        meta = result.metadata(model="m", version="v", classified_at="now")
+        self.assertEqual(meta["change"], {"kind": "replaced", "note": result.change.note})
+
+    def test_new_provisions_are_named_and_details_ignored(self):
+        change = BillChange.of(VersionComparison.model_validate_json(self.comparison(
+            same_subject=True, removed=["A pilot program"],
+            added=["Specifies the deadline as April 15", "Bans hemp.", "Funds ICE", "Extends FISA", "Names a road"],
+        )))
+        self.assertEqual(change.kind, "revised")
+        self.assertEqual(
+            change.note,
+            "Newly mentioned: Bans hemp; Funds ICE; Extends FISA; and 1 more. No longer mentioned: A pilot program.",
+        )
+
+    def test_same_provisions_leave_the_prompt_alone(self):
+        result, prompts = self.classify(self.MOVED, self.comparison(same_subject=True))
+        self.assertEqual((result.change.kind, result.change.note), ("same", ""))
+        self.assertNotIn("changed after it was introduced", prompts[1])
+
+    def test_bills_with_nothing_to_compare_make_no_extra_call(self):
+        for bill in (
+            BILL,
+            replace(self.MOVED, introduced_summary="x" * 20_000),
+            replace(self.MOVED, title="Providing for congressional disapproval of a rule"),
+        ):
+            result, prompts = self.classify(bill)
+            self.assertIsNone(result.change)
+            self.assertEqual(len(prompts), 1)
+            self.assertNotIn("change", result.metadata(model="m", version="v", classified_at="now"))
+
+    def test_a_bad_comparison_fails_the_bill(self):
+        with self.assertRaisesRegex(RuntimeError, "version comparison"):
+            self.classify(self.MOVED, "not json")
+
+
 # -- due / version -----------------------------------------------------------
 
 
@@ -527,6 +598,9 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(h, BillSnapshot("x", title="t", policy_area="a", summary="s").input_hash)
         self.assertNotEqual(h, input_hash("t", "a", "s2"))
         self.assertNotEqual(h, input_hash("t2", "a", "s"))
+        # Bills that never changed keep the hash from before versions were stored.
+        self.assertEqual(h, input_hash("t", "a", "s", None))
+        self.assertNotEqual(h, input_hash("t", "a", "s", "as introduced"))
 
 
 class IsDueTests(unittest.TestCase):
@@ -889,6 +963,13 @@ class RunClassifierDatabaseTests(unittest.TestCase):
         session.close()
         bill = self._bill()
         self.assertEqual(state.current_hash, input_hash(bill.title, bill.policy_area, bill.summary))
+
+        for introduced in ("", "<p>As introduced – “short”.</p>"):
+            self._update(self.BILL_ID, introduced_summary=introduced)
+            session = self.SessionLocal()
+            state = load_states(session, [self.BILL_ID])[0]
+            session.close()
+            self.assertEqual(state.current_hash, BillSnapshot.of(self._bill()).input_hash)
 
     def test_switching_models_redoes_only_tax_and_health_bills(self):
         self._run()

@@ -491,6 +491,8 @@ class BillOut(BaseModel):
     bipartisan_type: Optional[str] = None
     policy_area: Optional[str] = None
     summary: Optional[str] = None
+    # The version of the bill the summary describes, e.g. "Passed House".
+    summary_version: Optional[str] = None
     introduced_date: Optional[Date] = None
     voted_date: Optional[Date] = None
     days_to_vote: Optional[int] = None
@@ -561,6 +563,9 @@ class BillDetailOut(BillOut):
     amendments: list[BillAmendmentOut] = Field(default_factory=list)
     sources: list[BillSourceOut] = Field(default_factory=list)
     documents: Optional[dict] = None
+    # When a chamber passed an amended text the summary doesn't cover yet
+    # (services/bill_versions.py).
+    amended_since_summary: Optional[Date] = None
     # Where supporters and opponents disagree (services/bill_debate.py).
     debate: Optional[dict] = None
 

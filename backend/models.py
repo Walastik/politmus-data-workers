@@ -91,6 +91,15 @@ class Bill(Base):
     bipartisan_type = Column(String, nullable=True)
     policy_area = Column(String, nullable=True)
     summary = Column(Text, nullable=True)
+    # bill_summaries.py: which version of the bill `summary` describes
+    # ("Introduced in House", "Public Law"), and when that version was reached.
+    summary_version = Column(String, nullable=True)
+    summary_version_date = Column(Date, nullable=True)
+    # The summary of the bill as introduced, once `summary` describes a later
+    # version that reads differently.
+    introduced_summary = Column(Text, nullable=True)
+    # Newest Congress.gov feed update applied; the feed resumes from the max.
+    summary_feed_at = Column(DateTime, nullable=True)
     introduced_date = Column(Date, nullable=True)
     voted_date = Column(Date, nullable=True)
     # Days from introduced_date to the stored recorded-vote date.
@@ -109,7 +118,8 @@ class Bill(Base):
     classification_status = Column(String, nullable=True)
     # Schema version + local prompt hash + model of the stored metadata.
     classification_version = Column(String, nullable=True)
-    # sha256 of title, policy area and summary the metadata was made from.
+    # sha256 of title, policy area, summary and introduced summary the metadata
+    # was made from.
     classification_input_hash = Column(String, nullable=True)
     # Consecutive failed/incomplete attempts (drives retry backoff).
     classification_attempts = Column(Integer, nullable=False, default=0, server_default="0")

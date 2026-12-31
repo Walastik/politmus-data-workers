@@ -1,4 +1,4 @@
-import { billDates, cosponsorLine, sponsorText } from '@politmus/core/billProfile'
+import { billDates, cosponsorLine, outdatedSummaryNote, sponsorText } from '@politmus/core/billProfile'
 import type { VoteChamber } from '@politmus/core/types'
 import { tallyRollCall } from '@politmus/core/voteContext'
 import { useAuth } from '@clerk/expo'
@@ -33,6 +33,7 @@ export default function BillScreen() {
   const view = bill.data
   const sponsor = view ? sponsorText(view) : null
   const dates = view ? billDates(view) : null
+  const outdated = view ? outdatedSummaryNote(view) : null
   const cosponsors = view ? cosponsorLine(view) : null
 
   const showVoters = (chamber: VoteChamber, party: string) =>
@@ -112,6 +113,11 @@ export default function BillScreen() {
             <BillContext bill={view} />
             <View>
               <SectionHeading>CRS summary</SectionHeading>
+              {outdated ? (
+                <Text className="font-sans mt-3 rounded-lg border border-amber-600/40 bg-amber-950/20 p-3 text-xs text-amber-100">
+                  <Text className="font-sans-bold">{outdated.label}</Text> {outdated.text}
+                </Text>
+              ) : null}
               {view.summary ? (
                 <CrsSummary text={view.summary} />
               ) : (

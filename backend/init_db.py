@@ -370,6 +370,10 @@ def _apply_schema(conn):
         "related_synced_at TIMESTAMP",
         "related_input VARCHAR",
         "enrichment_checked_at TIMESTAMP",
+        "summary_version VARCHAR",
+        "summary_version_date DATE",
+        "introduced_summary TEXT",
+        "summary_feed_at TIMESTAMP",
     ):
         conn.execute(text(f"ALTER TABLE bills ADD COLUMN IF NOT EXISTS {column_sql}"))
     # Bill search (api/routes/bills.py): full text over search_vector,

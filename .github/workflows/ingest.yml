@@ -54,3 +54,9 @@ jobs:
       # New votes change scores; only officials whose inputs changed are rewritten.
       - name: Rescore Officials (Accountability)
         run: .github/scripts/fly-ssh.sh "/usr/local/bin/python /app/score_officials.py"
+
+      # A bill's official summary is rewritten as its text changes; a changed
+      # summary makes the bill due for the classifier (bill_summaries.py).
+      # Last, because no other step needs it.
+      - name: Run Summary Refresh
+        run: .github/scripts/fly-ssh.sh "/usr/local/bin/python /app/congress_client.py summaries"

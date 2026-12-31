@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { breadthNote, chamberCounts, cosponsorLine, crsSummaryBlocks, legalForceNote, partyCounts, votePieSlices } from './billProfile'
+import {
+  breadthNote,
+  chamberCounts,
+  changeNote,
+  cosponsorLine,
+  crsSummaryBlocks,
+  legalForceNote,
+  outdatedSummaryNote,
+  partyCounts,
+  votePieSlices,
+} from './billProfile'
 import { financeSelection } from './campaignFinance'
 import type { Bill, ClassificationIntent, OfficialFinance } from './types'
 
@@ -53,6 +63,20 @@ describe('bill notes', () => {
   it('says when provisions are non-binding', () => {
     expect(legalForceNote([intent({ legal_force: 'advisory' })])?.label).toBe('Non-binding:')
     expect(legalForceNote([intent({ legal_force: 'advisory' }), intent()])?.label).toBe('1 of 2 provisions are non-binding:')
+  })
+
+  it('says what changed after the bill was introduced', () => {
+    expect(changeNote({ kind: 'replaced', note: 'It is now a voting bill.' })).toEqual({
+      label: 'Replaced after it was introduced:',
+      text: 'It is now a voting bill.',
+    })
+    expect(changeNote({ kind: 'same', note: 'Nothing changed.' })).toBeNull()
+    expect(changeNote(undefined)).toBeNull()
+  })
+
+  it('warns when the text that passed has no summary yet', () => {
+    expect(outdatedSummaryNote({ amended_since_summary: '2026-02-11' } as Bill)?.text).toContain('passed on Feb 11, 2026')
+    expect(outdatedSummaryNote({} as Bill)).toBeNull()
   })
 
   it('writes the sponsor and party lines', () => {
