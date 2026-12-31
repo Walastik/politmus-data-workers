@@ -8,8 +8,10 @@ import {
   billDates,
   bipartisanTag,
   breadthNote,
+  changeNote,
   cosponsorLine,
   legalForceNote,
+  outdatedSummaryNote,
   rollCallMeta,
   sponsorText,
   voteKindChipClass,
@@ -25,6 +27,7 @@ import {
   directionBadgeClass,
   mechanismBadgeClass,
   type Bill,
+  type BillChange,
   type BillRollCall,
   type ClassificationIntent,
   type ClassificationMetadata,
@@ -105,6 +108,7 @@ export default function BillDrawer({
 
   const view = detail ?? bill
   const summary = view.summary
+  const outdated = outdatedSummaryNote(view)
 
   return (
     <div className="fixed inset-0 z-[60] flex justify-end">
@@ -193,6 +197,11 @@ export default function BillDrawer({
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               CRS summary
             </h3>
+            {outdated ? (
+              <p className="mt-3 rounded-lg border border-amber-600/40 bg-amber-950/20 p-3 text-xs text-amber-100">
+                <strong>{outdated.label}</strong> {outdated.text}
+              </p>
+            ) : null}
             {error ? (
               <p className="mt-3 text-sm text-red-400">{error}</p>
             ) : summary ? (
@@ -403,6 +412,17 @@ function CrsSummary({ text }: { text: string }) {
   )
 }
 
+// What was added, removed or replaced after the bill was introduced.
+function ChangeNote({ change }: { change?: BillChange | null }) {
+  const note = changeNote(change)
+  if (!note) return null
+  return (
+    <div className="mt-3 rounded-lg border border-amber-600/40 bg-amber-950/20 p-3 text-xs text-amber-100">
+      <strong>{note.label}</strong> {note.text}
+    </div>
+  )
+}
+
 // Flags omnibus-style bills: many effects, or add-ons unrelated to the
 // bill's stated purpose (intent relation "secondary").
 function BreadthNote({ intents }: { intents: ClassificationIntent[] }) {
@@ -490,6 +510,7 @@ function AiClassificationSection({
         </div>
       ) : null}
 
+      <ChangeNote change={metadata?.change} />
       <BreadthNote intents={intents} />
       <LegalForceNote intents={intents} />
 

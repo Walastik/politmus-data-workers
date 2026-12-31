@@ -4,6 +4,7 @@ import {
   amendmentLabel,
   bipartisanTag,
   breadthNote,
+  changeNote,
   crsSummaryBlocks,
   legalForceNote,
   partyCounts,
@@ -239,6 +240,7 @@ function IntentCard({ intent }: { intent: ClassificationIntent }) {
 
 export function AiClassification({ metadata, model }: { metadata?: ClassificationMetadata | null; model?: string | null }) {
   const intents = metadata?.intents ?? []
+  const change = changeNote(metadata?.change)
   const breadth = breadthNote(intents)
   const legal = legalForceNote(intents)
   return (
@@ -254,6 +256,11 @@ export function AiClassification({ metadata, model }: { metadata?: Classificatio
       {metadata?.tldr ? <ExplainerCard tag="TL;DR" tagTone="border-purple-500/30 text-purple-300" title="Quick Summary" text={metadata.tldr} /> : null}
       {metadata?.eli5 ? <ExplainerCard tag="ELI5" tagTone="border-amber-500/30 text-amber-300" title="Explain Like I'm 5" text={metadata.eli5} /> : null}
 
+      {change ? (
+        <Text className="font-sans mt-3 rounded-lg border border-amber-600/40 bg-amber-950/20 p-3 text-xs text-amber-100">
+          <Text className="font-sans-bold">{change.label}</Text> {change.text}
+        </Text>
+      ) : null}
       {breadth ? (
         <View className="mt-3 gap-1.5 rounded-lg border border-amber-600/40 bg-amber-950/20 p-3">
           {breadth.broad ? (

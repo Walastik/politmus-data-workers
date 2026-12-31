@@ -12,6 +12,7 @@ import {
   partyShort,
   type Bill,
   type BillAmendment,
+  type BillChange,
   type BillRollCall,
   type ChamberVoteSummary,
   type ClassificationIntent,
@@ -89,6 +90,28 @@ export function billDates(bill: Bill) {
         }
       : null,
     latestAction: bill.latest_action_text ? `${latest ? `${latest}: ` : ''}${bill.latest_action_text}` : null,
+  }
+}
+
+const CHANGE_LABELS: Record<string, string> = {
+  replaced: 'Replaced after it was introduced:',
+  revised: 'Changed after it was introduced:',
+}
+
+// What changed since the bill was introduced, such as a new text under the
+// old title, or null when nothing did (or it was never compared).
+export function changeNote(change: BillChange | null | undefined): { label: string; text: string } | null {
+  const label = change ? CHANGE_LABELS[change.kind] : undefined
+  return change?.note && label ? { label, text: change.note } : null
+}
+
+// Warns that the summary, and the labels made from it, predate the text that passed.
+export function outdatedSummaryNote(bill: Bill): { label: string; text: string } | null {
+  const passed = formatBillDate(bill.amended_since_summary ?? null)
+  if (!passed) return null
+  return {
+    label: 'Older version:',
+    text: `this describes the bill as introduced. It was amended before it passed on ${passed}, and there is no official summary of the new text yet.`,
   }
 }
 

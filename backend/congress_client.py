@@ -1356,20 +1356,6 @@ def _latest_vote_date(actions):
     return latest
 
 
-def _latest_summary_text(summaries):
-    if not summaries:
-        return None
-    latest = max(
-        summaries,
-        key=lambda item: item.get("updateDate") or item.get("actionDate") or "",
-    )
-    text = latest.get("text")
-    if not isinstance(text, str):
-        return None
-    stripped = text.strip()
-    return stripped or None
-
-
 def enrichment_due_query(session, now):
     """Bills missing a field that are due for a lookup, most useful first.
 
@@ -1417,6 +1403,8 @@ def sync_bill_enrichment(max_minutes=None):
     Stops starting new bills after `max_minutes` (None or 0: no limit); the
     next run continues.
     """
+    from bill_summaries import apply_summaries  # imports this module
+
     _require_api_key()
     ensure_schema()
     # Bills stay loaded after a commit, so no transaction is open during the
@@ -1619,12 +1607,10 @@ def sync_bill_enrichment(max_minutes=None):
             if bill.summary is None:
                 try:
                     summaries = fetch_bill_summaries(congress, bill_type, number)
-                    summary = _latest_summary_text(summaries)
-                    if summary:
-                        bill.summary = summary
+                    if apply_summaries(bill, summaries):
                         stats["summaries_set"] += 1
                         changed = True
-                        preview = summary.replace("\n", " ")[:80]
+                        preview = bill.summary.replace("\n", " ")[:80]
                         print(f"  summary={preview!r}")
                     else:
                         print("  No CRS summary on summaries response.")
@@ -3159,6 +3145,7 @@ def main():
             "backfill-sponsors",
             "backfill-name-parts",
             "enrich",
+            "summaries",
             "extract",
             "classify",
         ],
@@ -3177,6 +3164,8 @@ def main():
         "backfill-name-parts: fill first/middle/last name etc. on stored officials. "
         "enrich: fill policy area, CRS summary, dates, sponsorship, "
         "and vote-velocity on existing bills. "
+        "summaries: move bills to Congress.gov's newest summary after the text "
+        "changes (bill_summaries.py; --full rereads the whole Congress). "
         "extract: pull policy effects from bill summaries with Ollama. "
         "classify: alias for extract.",
     )
@@ -3234,6 +3223,11 @@ def main():
         help="For enrich: stop starting new bills after this long; the next run "
         f"continues (default {ENRICHMENT_MAX_MINUTES}, 0 for no limit).",
     )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="For summaries: read every summary, not just those updated since the last run.",
+    )
     parser.add_argument("--bill-type", help="Bill type for the votes command, e.g. hr.")
     parser.add_argument("--bill-number", help="Bill number for the votes command, e.g. 1.")
     args = parser.parse_args()
@@ -3260,6 +3254,18 @@ def main():
     if args.command == "enrich":
         enrichment_stats = sync_bill_enrichment(max_minutes=args.max_minutes)
         _print_enrichment_stats(enrichment_stats)
+        return
+
+    if args.command == "summaries":
+        from bill_summaries import sync_summaries
+
+        # CRS keeps writing summaries for a Congress after the next one starts.
+        for congress in (args.congress - 1, args.congress):
+            stats = sync_summaries(congress, full=args.full)
+            print(
+                f"Bill summaries, congress {congress}: {stats['read']} read, "
+                f"{stats['bills']} stored bills checked, {stats['changed']} changed"
+            )
         return
 
     if args.command in {"extract", "classify"}:

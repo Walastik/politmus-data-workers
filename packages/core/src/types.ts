@@ -562,9 +562,16 @@ export interface ClassificationIntent {
   citation?: string
 }
 
+// How a bill's text moved between its introduction and now.
+export interface BillChange {
+  kind: 'replaced' | 'revised' | 'same' | string
+  note: string
+}
+
 export interface ClassificationMetadata {
   tldr?: string | null
   eli5?: string | null
+  change?: BillChange | null
   intents?: ClassificationIntent[]
   [key: string]: unknown
 }
@@ -580,6 +587,8 @@ export interface Bill {
   bipartisan_type: 'single_party' | 'bipartisan' | 'tripartisan' | null
   policy_area: string | null
   summary: string | null
+  // The version of the bill the summary describes, e.g. "Passed House".
+  summary_version?: string | null
   introduced_date: string | null
   voted_date: string | null
   days_to_vote: number | null
@@ -600,6 +609,8 @@ export interface Bill {
   amendments?: BillAmendment[]
   sources?: BillSourceSummary[]
   documents?: BillDocuments | null
+  // When a chamber passed an amended text the summary doesn't cover yet.
+  amended_since_summary?: string | null
   debate?: BillDebate | null
 }
 

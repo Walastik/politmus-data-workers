@@ -19,7 +19,7 @@ import html as html_lib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -65,6 +65,10 @@ OLD_MAX_INTENTS = 60
 # Start of the summary shown with later chunks, so the model can tell a
 # provision that serves the bill's purpose (core) from an add-on (secondary).
 OVERVIEW_CONTEXT_CHARS = 1500
+# Longest summary of the bill as introduced (and as it stands) the change check
+# reads. Past it, one call can't see both whole, and it would report parts it
+# was not shown as added or removed.
+MAX_COMPARED_CHARS = 12_000
 SOURCE_CRS_SUMMARY = "crs_summary"
 
 REJECT_CITATION = "citation not in summary"
@@ -158,6 +162,84 @@ class BillIntentsOnly(BaseModel):
     intents: list[BillIntent] = Field(description="Distinct policy intents in this part, each with a verbatim citation.")
 
 
+CHANGE_REPLACED, CHANGE_REVISED, CHANGE_SAME = "replaced", "revised", "same"
+# Topics or provisions named in a change note before "and N more".
+MAX_CHANGES_NAMED = 3
+
+
+class VersionComparison(BaseModel):
+    """The model's comparison of a bill as introduced and as it stands."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    original_topics: list[str] = Field(
+        min_length=1,
+        description="The 1 to 3 main topics of the introduced bill, each a noun phrase of at most 10 words.",
+    )
+    current_topics: list[str] = Field(
+        min_length=1,
+        description="The 1 to 3 main topics of the bill now, each a noun phrase of at most 10 words.",
+    )
+    same_subject: bool = Field(
+        description="false if the original provisions are gone and the bill is now about something else."
+    )
+    added: list[str] = Field(
+        description=(
+            "Provisions the bill has now that the introduced bill did not, each a phrase of at most 15 words, "
+            "starting with any unrelated to the original subject. Empty if there are none."
+        )
+    )
+    removed: list[str] = Field(
+        description="Provisions the introduced bill had that are gone, each a phrase of at most 15 words. Empty if none."
+    )
+
+
+@dataclass(frozen=True)
+class BillChange:
+    """How a bill's text moved between its introduction and now."""
+
+    kind: str
+    note: str = ""
+
+    @classmethod
+    def of(cls, result: VersionComparison) -> "BillChange":
+        """The sentences are assembled here: left to write them, the model
+        often described the two summaries instead of the bill. A provision is
+        only called "newly mentioned", since a later summary can also just be
+        more thorough."""
+        added, removed = _clean_items(result.added), _clean_items(result.removed)
+        if not result.same_subject:
+            return cls(
+                CHANGE_REPLACED,
+                f"As introduced: {_named(_clean_items(result.original_topics))}. "
+                f"Now: {_named(_clean_items(result.current_topics))}.",
+            )
+        parts = [
+            f"{label}: {_named(items)}."
+            for label, items in (("Newly mentioned", added), ("No longer mentioned", removed))
+            if items
+        ]
+        return cls(CHANGE_REVISED, " ".join(parts)) if parts else cls(CHANGE_SAME)
+
+
+# "Specifies the deadline as April 15, 2031": a detail one summary spells out,
+# not a provision the other version lacked.
+_DETAIL_RE = re.compile(r"(?:explicitly |further )?(?:specif|clarif|defin|explain|not(?:e|ing)\b)", re.IGNORECASE)
+
+
+def _phrase(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().rstrip(".;")
+
+
+def _clean_items(items: list[str]) -> list[str]:
+    return [item for item in map(_phrase, items) if item and not _DETAIL_RE.match(item)]
+
+
+def _named(items: list[str]) -> str:
+    rest = len(items) - MAX_CHANGES_NAMED
+    return "; ".join(items[:MAX_CHANGES_NAMED]) + (f"; and {rest} more" if rest > 0 else "")
+
+
 class IncompleteSummaries(ValueError):
     """The model returned intents but a blank or missing tldr/eli5."""
 
@@ -179,6 +261,7 @@ class BillSnapshot:
     status: str | None = None
     latest_action_text: str | None = None
     summary: str | None = None
+    introduced_summary: str | None = None
 
     @classmethod
     def of(cls, bill) -> "BillSnapshot":
@@ -192,11 +275,12 @@ class BillSnapshot:
             bill.status,
             bill.latest_action_text,
             bill.summary,
+            bill.introduced_summary,
         )
 
     @property
     def input_hash(self) -> str:
-        return input_hash(self.title, self.policy_area, self.summary)
+        return input_hash(self.title, self.policy_area, self.summary, self.introduced_summary)
 
 
 @dataclass
@@ -207,6 +291,7 @@ class ClassificationResult:
     rejected: dict[str, int] = field(default_factory=dict)
     chunks: int = 1
     cut: int = 0  # intents over MAX_INTENTS that were not kept
+    change: BillChange | None = None  # None: never compared with the introduced version
 
     def metadata(self, *, model: str, version: str, classified_at: str) -> dict:
         """JSON for bills.classification_metadata. tldr / eli5 / intents are
@@ -234,6 +319,7 @@ class ClassificationResult:
             "chunks": self.chunks,
             "rejected": {reason: n for reason, n in self.rejected.items() if n},
             "intents_cut": self.cut,
+            **({"change": asdict(self.change)} if self.change else {}),
         }
 
     def effects_output(self) -> BillEffectsOutput:
@@ -255,18 +341,24 @@ class ClassificationResult:
 # -- hashing / versions ------------------------------------------------------
 
 
-def input_hash(title: str | None, policy_area: str | None, summary: str | None) -> str:
+def input_hash(
+    title: str | None, policy_area: str | None, summary: str | None, introduced_summary: str | None = None
+) -> str:
     """What the classification depends on. Status and latest action are left
     out so a bill moving through Congress is not re-classified each step.
-    Must match INPUT_HASH_SQL."""
+    introduced_summary only counts when there is one, so bills whose text never
+    changed keep the hash they had before it existed. Must match INPUT_HASH_SQL."""
     value = f"{title or ''}\n{policy_area or ''}\n{summary or ''}"
+    if introduced_summary:
+        value += f"\n{introduced_summary}"
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 INPUT_HASH_SQL = (
     "encode(sha256(convert_to("
     "coalesce(bills.title, '') || chr(10) || coalesce(bills.policy_area, '') "
-    "|| chr(10) || coalesce(bills.summary, ''), 'UTF8')), 'hex')"
+    "|| chr(10) || coalesce(bills.summary, '') "
+    "|| coalesce(chr(10) || nullif(bills.introduced_summary, ''), ''), 'UTF8')), 'hex')"
 )
 
 
@@ -418,9 +510,46 @@ def _messages(system: str, user: str) -> list[dict[str, str]]:
     ]
 
 
-def build_full_messages(prompt: str, bill: BillSnapshot, text: str) -> list[dict[str, str]]:
+CHANGE_PROMPT = """You compare two official summaries of one U.S. bill: as it was \
+introduced, and as it stands now. Congress can amend a bill along the way, even \
+replace its whole text while keeping its number. Find what changed in the bill itself.
+
+- Compare what the bill does, not how it is described. One summary is often more \
+detailed than the other. A detail that explains a provision both have (an amount, a \
+deadline, a definition, an exception, background on current law) is not an added or \
+removed provision.
+- A new title, year, or section number is not a provision.
+- added: only what the current bill does that the introduced one did not do at all.
+- removed: only what the introduced bill did that the current one does not do at all.
+- When you are unsure whether something is new or just described more fully, leave it out.
+- Use only what the two summaries say."""
+
+
+def build_change_messages(bill: BillSnapshot, introduced: str, text: str) -> list[dict[str, str]]:
+    return _messages(CHANGE_PROMPT, (
+        f"Title: {bill.title or bill.id}\n\n"
+        f"As introduced:\n<introduced>\n{introduced}\n</introduced>\n\n"
+        f"As it stands now:\n<current>\n{text}\n</current>\n\n"
+        "Return JSON matching the schema."
+    ))
+
+
+def _change_rule(change: BillChange | None) -> str:
+    if change is None or not change.note:
+        return ""
+    return (
+        f"This bill changed after it was introduced: {change.note}\n"
+        "Its title may describe the original version. Explain what the bill does now, and say in both "
+        "the tldr and the eli5, in one plain sentence, how it differs from the introduced version. "
+        "Do not guess who changed it or why.\n\n"
+    )
+
+
+def build_full_messages(
+    prompt: str, bill: BillSnapshot, text: str, change: BillChange | None = None
+) -> list[dict[str, str]]:
     user = (
-        f"Analyze this bill:\n{describe_bill(bill)}\n\n"
+        f"Analyze this bill:\n{describe_bill(bill)}\n\n{_change_rule(change)}"
         f"Congressional Research Service (CRS) Summary:\n<summary>\n{text}\n</summary>\n\n"
         f"{_SUMMARY_RULE} {_CITATION_RULE}\n\n{LABEL_RULES}\n\n{_LEGAL_FORCE_RULE}\nReturn JSON matching the schema."
     )
@@ -456,6 +585,7 @@ def build_summary_messages(
     intents: list[BillIntent],
     *,
     retry: bool = False,
+    change: BillChange | None = None,
 ) -> list[dict[str, str]]:
     # The label alone can be misread ("Oil and Gas Leasing / decrease"), so the
     # major ones carry the sentence they came from.
@@ -465,7 +595,7 @@ def build_summary_messages(
         for i in intents
     ) or "- (none found)"
     user = (
-        f"Analyze this bill:\n{describe_bill(bill)}\n\n"
+        f"Analyze this bill:\n{describe_bill(bill)}\n\n{_change_rule(change)}"
         f"Beginning of the CRS summary:\n<summary>\n{overview}\n</summary>\n\n"
         f"Policy intents found across the whole summary:\n{listing}\n\n"
         f"Write the tldr and eli5 for the whole bill. {_SUMMARY_RULE} {_COVERAGE_RULE}\n\n{_LEGAL_FORCE_RULE}\n"
@@ -623,12 +753,27 @@ def _add_counts(total: dict[str, int], counts: dict[str, int]) -> None:
 # -- classification ----------------------------------------------------------
 
 
-def _write_summaries(chat_fn, prompt, bill, overview, intents, *, retry_only=False) -> BillSummaries:
+def compare_versions(bill: BillSnapshot, text: str, chat_fn: Callable) -> BillChange | None:
+    """What changed since the bill was introduced, or None when there is
+    nothing to compare or either summary is too long to read whole."""
+    if "congressional disapproval" in (bill.title or "").lower():
+        return None  # the law fixes their wording, so only the summary differs
+    introduced = summary_text(bill.introduced_summary)
+    if not introduced or max(len(introduced), len(text)) > MAX_COMPARED_CHARS:
+        return None
+    return BillChange.of(VersionComparison.model_validate(
+        load_json(chat_fn(build_change_messages(bill, introduced, text), VersionComparison.model_json_schema()))
+    ))
+
+
+def _write_summaries(
+    chat_fn, prompt, bill, overview, intents, *, retry_only=False, change=None
+) -> BillSummaries:
     """The BillSummaries call, retried once with a note (retry_only: just the
     retry); raises IncompleteSummaries when tldr/eli5 are still missing."""
     for retry in ((True,) if retry_only else (False, True)):
         data = load_json(chat_fn(
-            build_summary_messages(prompt, bill, overview, intents, retry=retry),
+            build_summary_messages(prompt, bill, overview, intents, retry=retry, change=change),
             BillSummaries.model_json_schema(),
         ))
         summaries = parse_summaries(data)
@@ -652,6 +797,9 @@ def classify_bill(
 ) -> ClassificationResult:
     """Classify one bill from its summary text.
 
+    A bill whose text changed since it was introduced is first compared with
+    that version (compare_versions), so the tldr and eli5 can say what changed.
+
     Short summaries (<= chunk_chars): one full call; if it lacks tldr/eli5,
     one summaries-only call fills them in. Long summaries: one intents call
     per heading-aligned chunk (in parallel), merge, then one summaries call
@@ -664,9 +812,13 @@ def classify_bill(
         raise ValueError("bill has no summary text")
     summary_prompt = summary_prompt or prompt
     rejected: dict[str, int] = {}
+    try:
+        change = compare_versions(bill, text, chat_fn)
+    except Exception as exc:
+        raise RuntimeError(f"version comparison: {exc}") from exc
 
     if len(text) <= chunk_chars:
-        data = load_json(chat_fn(build_full_messages(prompt, bill, text), BillClassification.model_json_schema()))
+        data = load_json(chat_fn(build_full_messages(prompt, bill, text, change), BillClassification.model_json_schema()))
         kept, counts = verify_intents(parse_intents(data), text)
         _add_counts(rejected, counts)
         merged = merge_intents(kept)
@@ -675,9 +827,9 @@ def classify_bill(
         if summaries is None:
             if log:
                 log("    tldr/eli5 missing; asking for them separately...")
-            summaries = _write_summaries(chat_fn, summary_prompt, bill, text, intents, retry_only=True)
+            summaries = _write_summaries(chat_fn, summary_prompt, bill, text, intents, retry_only=True, change=change)
         return ClassificationResult(
-            summaries.tldr, summaries.eli5, intents, rejected, 1, cut=len(merged) - len(intents)
+            summaries.tldr, summaries.eli5, intents, rejected, 1, cut=len(merged) - len(intents), change=change
         )
 
     chunks = chunk_source(SourceText(bill.id, text), chunk_chars)
@@ -714,11 +866,11 @@ def classify_bill(
     intents = limit_intents(merged, parts, MAX_INTENTS)
     listed = limit_intents(merged, parts, MAX_SUMMARY_INTENTS)
     try:
-        summaries = _write_summaries(chat_fn, summary_prompt, bill, chunks[0].text, listed)
+        summaries = _write_summaries(chat_fn, summary_prompt, bill, chunks[0].text, listed, change=change)
     except IncompleteSummaries:
         raise
     except Exception as exc:
         raise RuntimeError(f"summary call: {exc}") from exc
     return ClassificationResult(
-        summaries.tldr, summaries.eli5, intents, rejected, total, cut=len(merged) - len(intents)
+        summaries.tldr, summaries.eli5, intents, rejected, total, cut=len(merged) - len(intents), change=change
     )
